@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dictation</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { background: transparent; overflow: hidden; }
+  #bar { margin: 2px; height: 40px; border-radius: 20px; background: #1c1c1ef0; color: #fff; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px; box-shadow: 0 4px 14px #0006; font-size: 13px; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #ff3b30; animation: blink 1.2s infinite; flex: none; }
+  .working #dot { background: #0a84ff; animation: spin 0.9s linear infinite; border-radius: 2px; }
+  @keyframes blink { 50% { opacity: .25; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #label { flex: 1; white-space: nowrap; }
+  #time { font: 600 13px ui-monospace, monospace; color: #fffa; }
+  #bar button { background: #ffffff1a; border: 0; color: #fff; border-radius: 14px; height: 28px; min-width: 28px; padding: 0 9px; }
+  #bar button:hover { background: #ffffff33; }
+  .lvl { width: 44px; height: 6px; border-radius: 3px; background: #ffffff26; overflow: hidden; flex: none; }
+  .lvl i { display: block; height: 100%; width: 0; background: #30d158; transition: width .1s linear; }
+  .lvl.quiet i { background: #8e8e93; }
+  #done { background: #0a84ff !important; }
+  .working button, .working #time, .working .lvl { display: none; }
+  .native-glass #bar { margin: 0; height: 100%; border-radius: 22px; background: transparent; box-shadow: inset 0 1px 0 #ffffff3d, inset 0 0 0 .5px #ffffff1c; }
+</style></head>
+<body>
+<div id="bar">
+  <span id="dot"></span><span id="label">Listening…</span><span id="time">0:00</span><span class="lvl" title="Microphone level"><i></i></span>
+  <button id="done" title="Stop and paste">✓</button>
+  <button id="cancel" title="Discard">✕</button>
+</div>
+<script src="common.js"></script>
+<script>
+  let started = 0, timer;
+  const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  listen('dictate', ({ payload: p }) => {
+    clearInterval(timer);
+    $('#bar').classList.toggle('working', p.state === 'working');
+    if (p.state === 'listening') {
+      started = Date.now(); $('#label').textContent = 'Listening…'; $('#time').textContent = '0:00';
+      timer = setInterval(() => $('#time').textContent = fmt(Date.now() - started), 250);
+    } else if (p.state === 'working') {
+      $('#label').textContent = p.text;
+    }
+  });
+  // Live mic level: -60 dB (silence) = empty, -6 dB = full; grey when nothing is heard.
+  listen('mic-level', ({ payload: db }) => {
+    const pct = Math.max(0, Math.min(100, (db + 60) / 54 * 100));
+    $('.lvl i').style.width = pct + '%';
+    $('.lvl').classList.toggle('quiet', db < -50);
+  });
+  $('#done').onclick = () => invoke('dictate_stop');
+  $('#cancel').onclick = () => invoke('dictate_cancel');
+</script>
+</body></html>

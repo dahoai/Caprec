@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'">
+<title>Caprec live marks</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; pointer-events: none; }
+  .mark { position: absolute; box-sizing: border-box; }
+  .box { border: 3px solid #3b82f6; border-radius: 6px; background: rgba(59, 130, 246, .14); box-shadow: 0 0 0 2px rgba(255, 255, 255, .65), 0 4px 18px rgba(0, 0, 0, .28); }
+  .box-text { position: absolute; left: -3px; top: -3px; transform: translateY(-100%); margin-top: -5px; padding: 3px 8px; border-radius: 6px; background: #14213d; color: #fff; font: 600 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+  .line { overflow: visible; }
+  .line svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .line line { stroke: #3b82f6; stroke-width: 4; stroke-linecap: round; filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, .95)); }
+  .label { width: 0; height: 0; }
+  .dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: #3b82f6; border: 3px solid #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
+  .ring { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #3b82f6; opacity: .8; }
+  .pill { position: absolute; left: 15px; top: -42px; max-width: 46vw; padding: 5px 10px; border-radius: 8px; background: #14213dee; color: #fff; border: 1px solid #93c5fd; box-shadow: 0 4px 16px rgba(0, 0, 0, .3); font: 600 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: normal; overflow-wrap: anywhere; }
+  .label.flip-x .pill { left: auto; right: 15px; }
+  .label.flip-y .pill { top: 15px; }
+</style>
+</head>
+<body>
+<script>
+  'use strict';
+  const listen = window.__TAURI__.event.listen;
+
+  listen('live-clear', () => { document.body.replaceChildren(); });
+  listen('live-mark', ({ payload: mark }) => {
+    if (!mark || typeof mark !== 'object') return;
+    const x = Number(mark.x), y = Number(mark.y), w = Number(mark.w), h = Number(mark.h);
+    if (![x, y].every(Number.isFinite)) return;
+    if (mark.action === 'box' || mark.action === 'line') {
+      if (![w, h].every(n => Number.isFinite(n) && n > 0)) return;
+      const el = document.createElement('div');
+      el.className = 'mark ' + (mark.action === 'box' ? 'box' : 'line');
+      el.style.left = x / 10 + '%';
+      el.style.top = y / 10 + '%';
+      el.style.width = w / 10 + '%';
+      el.style.height = h / 10 + '%';
+      if (mark.action === 'line') {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 100 100');
+        svg.setAttribute('preserveAspectRatio', 'none');
+        const line = document.createElementNS(ns, 'line');
+        line.setAttribute('x1', '0'); line.setAttribute('y1', '0');
+        line.setAttribute('x2', '100'); line.setAttribute('y2', '100');
+        line.setAttribute('vector-effect', 'non-scaling-stroke');
+        svg.append(line);
+        el.append(svg);
+      }
+      if (mark.text) {
+        const label = document.createElement('span');
+        label.className = 'box-text';
+        label.textContent = String(mark.text);
+        el.append(label);
+      }
+      document.body.append(el);
+      return;
+    }
+    if (mark.action === 'label') {
+      const el = document.createElement('div');
+      el.className = 'mark label';
+      el.style.left = x / 10 + '%';
+      el.style.top = y / 10 + '%';
+      if (x > 65) el.classList.add('flip-x');
+      if (y < 12) el.classList.add('flip-y');
+      const ring = document.createElement('span');
+      ring.className = 'ring';
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      el.append(ring, dot);
+      if (mark.text) {
+        const pill = document.createElement('span');
+        pill.className = 'pill';
+        pill.textContent = String(mark.text);
+        el.append(pill);
+      }
+      document.body.append(el);
+    }
+  }).catch(() => {});
+</script>
+</body>
+</html>

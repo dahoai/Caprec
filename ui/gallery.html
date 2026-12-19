@@ -1,0 +1,246 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Caprec gallery</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: grid; grid-template-rows: auto 1fr; }
+  header { display: flex; gap: 8px; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header .seg button { border-radius: 0; margin-left: -1px; }
+  header .seg button:first-child { border-radius: 7px 0 0 7px; } header .seg button:last-child { border-radius: 0 7px 7px 0; }
+  main { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.4fr); min-height: 0; }
+  #grid { overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-content: start; grid-auto-rows: max-content; }
+  .card { background: var(--panel); border: 2px solid transparent; border-radius: 10px; overflow: hidden; cursor: pointer; }
+  .card.sel { border-color: var(--accent); }
+  .thumb { aspect-ratio: 16/10; background: #8882 center/cover no-repeat; position: relative; }
+  .link { position: absolute; left: 6px; bottom: 6px; background: #007aff; color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 6px; }
+  .badge { position: absolute; right: 6px; bottom: 6px; background: #000b; color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 6px; }
+  .meta { padding: 6px 8px; } .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .day { grid-column: 1 / -1; font-weight: 600; color: var(--muted); margin-top: 6px; }
+  #view { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  #media { flex: 1; min-height: 0; display: grid; place-items: center; background: #0003; padding: 10px; }
+  #media img, #media video { max-width: 100%; max-height: 100%; border-radius: 6px; }
+  #info[hidden] { display: none; }
+  #about { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  #name { flex: 1 1 160px; min-width: 0; }
+  #link { display: flex; flex: 1 1 220px; gap: 6px; }
+  #link input { flex: 1; min-width: 0; }
+  #transcript { padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  #transcript summary { cursor: pointer; font-weight: 600; }
+  #transcript .row { margin: 6px 0; }
+  #transcript pre { margin: 0; max-height: 140px; overflow: auto; white-space: pre-wrap; font: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; user-select: text; -webkit-user-select: text; }
+  #trim { display: flex; gap: 1px; align-items: center; }
+  #trim input { width: 62px; height: 30px; }
+  #trim span { padding: 0 4px; }
+  #link[hidden], #transcript[hidden], #trim[hidden], #edit[hidden] { display: none; }
+  .thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  @media print {
+    header, #grid, #info { display: none !important; }
+    main { display: block; } #view { border: 0; } #media { padding: 0; background: none; }
+    #media img { max-width: 100%; max-height: 100vh; border-radius: 0; }
+  }
+  #empty { color: var(--muted); padding: 40px; text-align: center; grid-column: 1/-1; }
+</style></head>
+<body>
+<header>
+  <span class="seg"><button data-f="all" class="on">All</button><button data-f="image">Images</button><button data-f="video">Videos</button><button data-f="gif">GIFs</button></span>
+  <input id="q" type="search" placeholder="Search names, the text in screenshots and transcripts" class="grow">
+  <span id="count" class="muted"></span>
+  <button id="folder" title="Open the captures folder in Finder">Folder</button>
+  <button id="prefs" title="Settings">⚙︎</button>
+</header>
+<main>
+  <section id="grid"></section>
+  <section id="view">
+    <div id="info" hidden>
+      <div class="toolbar">
+        <button id="edit" class="icon" title="Annotate" aria-label="Annotate">✎</button>
+        <span id="trim">
+          <input id="tStart" type="number" step="0.1" min="0" value="0" title="Trim from (seconds)" aria-label="Trim from (seconds)">
+          <button id="setStart" class="icon" title="Trim from the current play position" aria-label="Trim from the current play position">⇤</button>
+          <span>to</span>
+          <input id="tEnd" type="number" step="0.1" min="0" title="Trim to (seconds)" aria-label="Trim to (seconds)">
+          <button id="setEnd" class="icon" title="Trim to the current play position" aria-label="Trim to the current play position">⇥</button>
+          <button id="doTrim" class="icon" title="Save the trimmed part as a new file" aria-label="Save trimmed copy">✂︎</button>
+          <button id="gif" class="icon" style="font-size: 11px" title="Export the trimmed part as a GIF" aria-label="Export GIF">GIF</button>
+        </span>
+        <span class="grow"></span>
+        <span id="acts"></span>
+      </div>
+      <div id="about">
+        <input id="name" type="text" title="Rename: edit and press Enter" aria-label="Name"><span id="size" class="muted"></span>
+        <span id="link"><input id="url" type="text" readonly aria-label="Share link"><button id="unshare" class="danger" title="Delete the uploaded copy">Stop sharing</button></span>
+      </div>
+      <details id="transcript"><summary>Transcript</summary>
+        <div class="row"><button id="copyTranscript">Copy</button><button id="again">Transcribe again</button></div>
+        <pre id="transcriptText"></pre>
+      </details>
+    </div>
+    <div id="media"><span class="muted">Select a capture</span></div>
+  </section>
+</main>
+<script src="common.js"></script>
+<script>
+  let items = [], filter = 'all', selected = qs.get('select');
+  const grid = $('#grid'), media = $('#media'), info = $('#info');
+  const mb = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
+  const dayOf = t => new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+
+  async function load() {
+    items = await invoke('list_captures');
+    if (selected && !items.some(i => i.path === selected)) selected = items[0]?.path ?? null;
+    draw();
+    if (selected) show(selected);
+  }
+
+  function draw() {
+    // Every word typed must appear in the name or in the screenshot's text.
+    const words = $('#q').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = i => words.every(w => i.name.toLowerCase().includes(w) || (i.text || '').toLowerCase().includes(w));
+    const list = items.filter(i => (filter === 'all' || i.kind === filter) && found(i));
+    $('#count').textContent = `${list.length} item${list.length === 1 ? '' : 's'}`;
+    grid.replaceChildren();
+    if (!list.length) {
+      grid.innerHTML = `<div id="empty">${items.length ? 'Nothing matches.' : platformText('No captures yet. Press ⌥S for a screenshot or ⌥⇧S to record.')}</div>`;
+      return;
+    }
+    let day = '';
+    for (const it of list) {
+      const d = dayOf(it.modified);
+      if (d !== day) { day = d; const h = document.createElement('div'); h.className = 'day'; h.textContent = d; grid.append(h); }
+      const card = document.createElement('div');
+      card.className = 'card' + (it.path === selected ? ' sel' : '');
+      card.dataset.path = it.path;
+      card.innerHTML = `<div class="thumb">${it.url ? '<span class="link">🔗 shared</span>' : ''}<span class="badge">${it.kind === 'image' ? 'PNG' : it.kind.toUpperCase()}</span></div><div class="meta"><div></div><div class="muted"></div></div>`;
+      card.querySelector('.meta div').textContent = it.name;
+      // Found by its text, not its name: show the line that matched.
+      const line = words.length && !words.every(w => it.name.toLowerCase().includes(w))
+        && (it.text || '').split('\n').find(l => words.some(w => l.toLowerCase().includes(w)));
+      if (line) card.querySelector('.meta .muted').title = it.text;
+      card.querySelector('.meta .muted').textContent = line ? `“${line.trim()}”` : `${new Date(it.modified * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${mb(it.size)}`;
+      setThumb(card.querySelector('.thumb'), it);
+      card.onclick = () => show(it.path);
+      // Hovering a video plays it silently in its thumbnail.
+      if (it.kind === 'video') {
+        const th = card.querySelector('.thumb');
+        card.onmouseenter = () => {
+          const v = Object.assign(document.createElement('video'), { muted: true, loop: true, autoplay: true, playsInline: true, src: fileSrc(it.path, it.modified) });
+          th.prepend(v);
+        };
+        card.onmouseleave = () => th.querySelector('video')?.remove();
+      }
+      card.ondblclick = () => it.kind === 'image' ? invoke('edit_image', { path: it.path }) : invoke('open_path', { path: it.path });
+      grid.append(card);
+    }
+  }
+
+  async function setThumb(el, it) {
+    if (it.kind !== 'video') { el.style.backgroundImage = `url("${fileSrc(it.path, it.modified)}")`; return; }
+    const t = await invoke('thumb', { path: it.path }).catch(() => null);
+    if (t) el.style.backgroundImage = `url("${fileSrc(t, it.modified)}")`;
+  }
+
+  function show(path) {
+    const it = items.find(i => i.path === path); if (!it) return;
+    selected = path;
+    $$('.card').forEach(c => c.classList.toggle('sel', c.dataset.path === path));
+    $(`.card[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'nearest' });
+    info.hidden = false;
+    $('#name').value = it.name.replace(/\.[^.]+$/, '');
+    $('#size').textContent = mb(it.size);
+    const image = it.kind === 'image', vid = it.kind === 'video', said = vid && it.text != null;
+    $('#link').hidden = !it.url;
+    $('#url').value = it.url || '';
+    $('#edit').hidden = !image;
+    $('#trim').hidden = !vid;
+    $('#transcript').hidden = !said;
+    $('#transcriptText').textContent = said ? it.text : '';
+    acts.share.classList.toggle('on', !!it.url);
+    acts.set('share', it.url ? 'Copy its public link' : 'Upload and copy a public link');
+    acts.set('text', vid ? (said ? 'Copy the transcript' : 'Transcribe: write down what is said') : image ? 'Copy the text in this image (read on this Mac)' : 'No text to copy from a GIF', image || vid && !transcribing);
+    acts.set('ask', image ? 'Ask AI about this screenshot' : 'Ask AI works on screenshots', image);
+    acts.set('print', image ? 'Print (⌘P)' : 'Only screenshots can be printed', image);
+    if (it.kind === 'video') {
+      const v = document.createElement('video');
+      v.controls = true; v.src = fileSrc(it.path, it.modified);
+      v.onloadedmetadata = () => { $('#tStart').value = 0; $('#tEnd').value = v.duration.toFixed(1); };
+      media.replaceChildren(v);
+    } else {
+      const img = new Image(); img.src = fileSrc(it.path, it.modified);
+      media.replaceChildren(img);
+    }
+    acts.resetDelete();
+  }
+
+  const cur = () => items.find(i => i.path === selected);
+  const video = () => $('#media video');
+  let transcribing = false;
+  const copyUrl = async () => toast(await copyOrSelect($('#url').value, $('#url')) ? 'Link copied' : `Couldn't copy it: press ${MOD_KEY}C to copy the selected link`, 3500);
+  async function share() {
+    if (cur()?.url) return copyUrl();
+    acts.share.disabled = true; toast('Uploading…', 120000);
+    try { const r = await call('share_capture', { path: selected }); toast('Uploaded', 1200); showLink(r); } finally { acts.share.disabled = false; }
+  }
+  const copyTranscript = async () => toast(await invoke('copy_text', { text: $('#transcriptText').textContent }).then(() => 'Transcript copied', e => '⚠ ' + e));
+  async function transcribe() {
+    if (transcribing) return;
+    transcribing = acts.text.disabled = $('#again').disabled = true;
+    toast('Transcribing… (a long recording takes a while)', 600000);
+    try { await call('transcribe_capture', { path: selected }, 'Transcript saved next to the recording'); $('#transcript').open = true; }
+    finally { transcribing = $('#again').disabled = false; acts.text.disabled = cur()?.kind === 'gif'; }
+  }
+  const acts = captureBar($('#acts'), {
+    share, linked: () => cur()?.url,
+    copy: () => call('copy_capture', { path: selected }, 'Copied to clipboard'),
+    text: () => cur()?.kind === 'image' ? call('copy_capture_text', { path: selected }, 'Text copied') : cur()?.text != null ? copyTranscript() : transcribe(),
+    ask: () => invoke('edit_image', { path: selected, ask: true }),
+    print: () => call('print_page'),
+    open: () => call('open_path', { path: selected }),
+    reveal: () => call('reveal', { path: selected }),
+    remove: async () => {
+      const idx = items.findIndex(i => i.path === selected);
+      await call('delete_capture', { path: selected }, 'Moved to Trash');
+      selected = items[idx + 1]?.path ?? items[idx - 1]?.path ?? null;
+      if (!selected) { info.hidden = true; media.innerHTML = '<span class="muted">Select a capture</span>'; }
+    },
+  });
+  $('#unshare').onclick = () => call('unshare_capture', { path: selected }, 'Link removed');
+  $('#edit').onclick = () => invoke('edit_image', { path: selected });
+  $('#copyTranscript').onclick = copyTranscript;
+  $('#again').onclick = transcribe;
+  $('#setStart').onclick = () => { if (video()) $('#tStart').value = video().currentTime.toFixed(1); };
+  $('#setEnd').onclick = () => { if (video()) $('#tEnd').value = video().currentTime.toFixed(1); };
+  $('#doTrim').onclick = async () => {
+    toast('Trimming…', 60000);
+    selected = await call('trim_video', { path: selected, start: +$('#tStart').value, end: +$('#tEnd').value }, 'Trimmed copy saved');
+  };
+  $('#gif').onclick = async () => {
+    toast('Making GIF…', 120000);
+    selected = await call('export_gif', { path: selected, start: +$('#tStart').value, end: +$('#tEnd').value }, 'GIF saved');
+  };
+  $('#name').onkeydown = async e => {
+    if (e.key !== 'Enter') return;
+    selected = await call('rename_capture', { path: selected, name: e.target.value }, 'Renamed');
+  };
+  $$('header .seg button').forEach(b => b.onclick = () => {
+    filter = b.dataset.f; $$('header .seg button').forEach(x => x.classList.toggle('on', x === b)); draw();
+  });
+  $('#q').oninput = draw;
+  $('#folder').onclick = () => invoke('open_folder');
+  $('#prefs').onclick = () => invoke('open_settings');
+
+  addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    const list = $$('.card'); const i = list.findIndex(c => c.dataset.path === selected);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); list[Math.min(i + 1, list.length - 1)]?.click(); }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); list[Math.max(i - 1, 0)]?.click(); }
+    const m = e.metaKey || e.ctrlKey;
+    if (m && e.key === 'c') acts.copy.click();
+    if (m && e.key === 'p' && cur()?.kind === 'image') { e.preventDefault(); acts.print.click(); }
+    if (e.key === 'Backspace' && m) acts.remove.click();
+    if (e.key === ' ' && video()) { e.preventDefault(); video().paused ? video().play() : video().pause(); }
+  });
+
+  listen('library-changed', load);
+  listen('gallery-select', e => { selected = e.payload; load(); });
+  load();
+</script>
+</body></html>

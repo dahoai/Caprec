@@ -1,0 +1,1231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'">
+  <title>Caprec Assistant</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --line-soft: #ffffff12;
+      --line: #ffffff1b;
+      --line-strong: #ffffff2d;
+      --text: #f7f6f4;
+      --muted: #aaa9ad;
+      --faint: #77767c;
+      --accent: #ff5948;
+      --accent-hover: #ff6c5e;
+      --green: #56d68b;
+      --blue: #78aaff;
+      --glass-top: #27272bea;
+      --glass-bottom: #17171bea;
+      --glass-blur: blur(20px) saturate(1.25);
+    }
+    .native-glass { --faint: #a3a2a8; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+    body {
+      padding: 3px;
+      color: var(--text);
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    button, textarea { font: inherit; }
+    button {
+      min-height: 32px;
+      padding: 5px 12px;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      background: #ffffff0b;
+      color: var(--text);
+      cursor: pointer;
+      transition: background .14s ease, border-color .14s ease, opacity .14s ease, transform .14s ease;
+    }
+    button:hover:not(:disabled) { background: #ffffff16; border-color: #ffffff45; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:focus-visible, textarea:focus-visible, #answer:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    button:disabled { opacity: .38; cursor: default; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; box-shadow: 0 3px 10px #ff59482b; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    button.primary:disabled { opacity: .72; color: #fff; box-shadow: none; }
+
+    #assistant {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      overflow: hidden;
+      border: 1px solid #ffffff28;
+      border-radius: 18px;
+      background: linear-gradient(180deg, var(--glass-top) 0%, var(--glass-bottom) 100%);
+      -webkit-backdrop-filter: var(--glass-blur);
+      backdrop-filter: var(--glass-blur);
+      box-shadow: 0 20px 54px #0008, inset 0 1px 0 #ffffff1c;
+    }
+    /* Keep the text readable when a platform does not support backdrop blur. */
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      #assistant { background: linear-gradient(180deg, #26262bf7 0%, #17171bf9 100%); }
+    }
+    /* macOS native glass: Liquid Glass / NSVisualEffectView sits behind the page as the window's
+       own backdrop. Keep the sheet transparent, with only a rim highlight and a faint sheen. */
+    .native-glass body { padding: 0; }
+    .native-glass #assistant {
+      border-color: #ffffff2e;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #ffffff10 0%, #ffffff04 24%, #0000000d 100%);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      box-shadow: inset 0 1px 0 #ffffff3d, inset 0 0 0 .5px #ffffff17, inset 0 -24px 40px #00000014;
+    }
+    .native-glass #question { background: #0b0b1066; border-color: #ffffff26; }
+    .native-glass #question::placeholder { color: #a9a8ae; }
+    .native-glass .question-hint { color: #aeadb3; }
+    .native-glass .actions { background: #0e0f1366; }
+    #dragRegion {
+      min-width: 0;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 15px 14px 10px 16px;
+      cursor: grab;
+    }
+    #liveButton { flex: none; margin-left: auto; min-width: 58px; }
+    #liveButton[data-state="starting"], #liveButton[data-state="active"] { background: #15405f; color: #fff; border-color: #78aaff88; }
+    #liveButton[data-state="active"]::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; border-radius: 50%; background: #7dd3fc; animation: pulse 1.4s ease-in-out infinite; }
+    #listenButton { flex: none; min-width: 76px; }
+    #listenButton[data-state="recording"] { background: #51367d; color: #fff; border-color: #c4a2ff77; }
+    #listenButton[data-state="recording"]::before { content: ''; display: inline-block; vertical-align: 1px; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #e4caff; }
+    #listenContext { flex: 0 1 auto; min-height: 0; max-height: 40%; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #10101455; padding: 7px 10px; }
+    #listenContext summary { cursor: pointer; padding: 4px 0; font-weight: 600; color: var(--text); }
+    #listenTranscript, #listenInsights { max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--muted); margin: 3px 0; }
+    #listenError { color: #ff9d97; overflow-wrap: anywhere; }
+    #clearListen, #showListen { margin-top: 5px; min-height: 25px; font-size: 10px; }
+    #dragRegion:active { cursor: grabbing; }
+    .title-block { flex: 1; min-width: 0; pointer-events: none; }
+    .title-line { display: flex; align-items: center; gap: 9px; }
+    .caprec-mark {
+      width: 10px;
+      height: 10px;
+      flex: none;
+      border-radius: 3px 3px 3px 1px;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px #ff59481a;
+    }
+    .eyebrow { margin: 0 0 2px; color: #aaa9ad; font-size: 9px; line-height: 1.2; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: 15px; line-height: 1.25; font-weight: 650; letter-spacing: -.2px; }
+    #hideButton {
+      width: 30px;
+      min-height: 30px;
+      flex: none;
+      display: grid;
+      place-items: center;
+      margin-top: -2px;
+      padding: 0 0 2px;
+      border-color: transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: #c0bfc3;
+      font-size: 22px;
+      font-weight: 300;
+      line-height: 1;
+    }
+    #hideButton:hover:not(:disabled) { color: #fff; background: #ffffff12; border-color: transparent; }
+
+
+    .workspace {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px 14px 11px;
+      overflow: hidden;
+    }
+    #askForm { flex: none; margin: 0; }
+    .field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 1px 7px; }
+    .field-head label { color: #e8e7e9; font-size: 11px; font-weight: 650; letter-spacing: .01em; }
+    #questionCount { color: var(--faint); font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #questionCount.over { color: #ff8c85; }
+    #question {
+      width: 100%;
+      height: 78px;
+      min-height: 56px;
+      max-height: 130px;
+      display: block;
+      resize: vertical;
+      padding: 10px 11px;
+      border: 1px solid #ffffff1c;
+      border-radius: 10px;
+      outline: none;
+      background: #101014b8;
+      color: var(--text);
+      line-height: 1.45;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    #question::placeholder { color: #85848a; }
+    #question:hover { border-color: #ffffff34; }
+    #question:focus { border-color: #78aaff99; box-shadow: 0 0 0 2px #78aaff18; }
+    #question[aria-invalid="true"] { border-color: #ff453aaa; }
+    .question-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 6px 1px 0; }
+    .question-hint { color: #85848a; font-size: 10px; }
+    #questionError { margin: 5px 2px 0; color: #ff8c85; font-size: 11px; }
+
+    .answer-panel {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-top: 1px solid #ffffff12;
+      background: transparent;
+    }
+    .answer-head {
+      min-height: 34px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 0;
+      border-bottom: 1px solid #ffffff10;
+    }
+    .answer-head > strong { color: #e8e7e9; font-size: 10.5px; font-weight: 650; }
+    #answerKind { flex: 1; color: var(--faint); font-size: 9px; }
+    #copyButton { min-height: 25px; padding: 1px 8px; border-color: transparent; background: transparent; color: #b7b6ba; font-size: 10px; }
+    #output { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #55555c transparent; scrollbar-width: thin; }
+    #answer {
+      min-height: 100%;
+      margin: 0;
+      padding: 12px 2px 18px;
+      color: #ececf0;
+      font: inherit;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      user-select: text;
+      -webkit-user-select: text;
+      cursor: text;
+    }
+    .state {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 23px 8px;
+      text-align: left;
+    }
+    .state h2 { margin: 10px 0 5px; color: #eeedf0; font-size: 13px; font-weight: 620; letter-spacing: -.08px; }
+    .state p { max-width: 300px; margin: 0; color: #aaa9ad; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+    .suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
+    .suggestion { min-height: 27px; padding: 3px 9px; border-color: #ffffff1d; border-radius: 7px; background: #ffffff07; color: #d0cfd2; font-size: 10px; }
+    .suggestion:hover:not(:disabled) { background: #ffffff12; border-color: #ffffff38; }
+    .empty-symbol {
+      width: 27px;
+      height: 27px;
+      display: grid;
+      place-items: center;
+      border: 1px solid #ff59483d;
+      border-radius: 8px;
+      background: #ff594812;
+      color: #ff9387;
+      font-size: 15px;
+    }
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border: 2px solid #ffffff1c;
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    .progress-track { width: 136px; height: 3px; margin-top: 14px; overflow: hidden; border-radius: 2px; background: #ffffff16; }
+    .progress-track span { display: block; width: 45%; height: 100%; border-radius: inherit; background: var(--accent); animation: progress 1.25s ease-in-out infinite; }
+    .error-symbol { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #ff453a16; color: #ff8c85; font-size: 16px; font-weight: 600; }
+    #errorState h2 { color: #ff9d97; }
+    #errorText { user-select: text; -webkit-user-select: text; }
+    #retryButton { min-height: 28px; margin-top: 12px; padding: 3px 11px; font-size: 11px; }
+    #answerFooter { padding: 6px 11px; border-top: 1px solid var(--line-soft); color: var(--muted); background: #ffffff03; font-size: 10.5px; }
+    #livePanel { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-top: 1px solid #ffffff12; }
+    #liveConfirm { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 4; padding: 10px 11px; border: 1px solid #f0b95c99; border-radius: 10px; background: #241d12f5; box-shadow: 0 8px 24px #0008; color: #ffe6bf; font-size: 11.5px; line-height: 1.45; }
+    #liveConfirmText { margin-bottom: 8px; overflow-wrap: anywhere; }
+    #liveConfirm .confirm-buttons { display: flex; justify-content: flex-end; gap: 7px; }
+    #liveConfirm button { min-height: 26px; padding: 2px 12px; font-size: 10.5px; }
+    #liveStatus { flex: 1; min-width: 0; color: #b9dcff; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #liveStopButton, #liveCopyButton { min-height: 26px; padding: 2px 10px; font-size: 10.5px; }
+    #liveScroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 11px 2px 16px; }
+    #liveText { color: #ececf0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+    #liveText:empty { display: none; }
+    #liveLog { margin-top: 8px; padding-top: 8px; border-top: 1px solid #ffffff10; color: #a9b7c9; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #liveLog:empty { display: none; border-top: 0; margin-top: 0; padding-top: 0; }
+    #liveLog .bad { color: #ff9d97; }
+    #answerFooter.bad { color: #ff8c85; }
+
+    .actions {
+      min-height: 52px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px 10px;
+      border-top: 1px solid #ffffff12;
+      background: #111115a8;
+    }
+    #planNote { flex: none; padding: 0; border: 0; background: none; color: #a9a8ad; font-size: 10px; text-decoration: underline; }
+    #planNote:hover { color: #fff; }
+    #actionHint { flex: 1; min-width: 0; color: #929196; font-size: 10px; line-height: 1.35; }
+    .action-buttons { flex: none; display: flex; gap: 7px; }
+    .action-buttons button { min-width: 66px; }
+    #askButton { min-width: 82px; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { 50% { opacity: .35; } }
+    @keyframes progress {
+      0% { transform: translateX(-110%); }
+      55%, 100% { transform: translateX(245%); }
+    }
+    @media (max-height: 520px) {
+      #dragRegion { padding: 9px 11px 7px 13px; }
+      .workspace { gap: 7px; padding: 7px 11px 8px; }
+      .field-head { margin-bottom: 4px; }
+      #question { height: 58px; min-height: 48px; }
+      .question-hint { display: none; }
+      .question-meta { margin: 0; }
+      .answer-head { min-height: 30px; }
+      .state { min-height: 0; justify-content: flex-start; padding: 9px 7px; }
+      .state h2 { margin: 6px 0 3px; font-size: 12px; }
+      .state p { font-size: 10px; line-height: 1.4; }
+      .suggestions { display: none; }
+      .actions { min-height: 46px; padding: 6px 11px 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+<main id="assistant" data-test-marker="CAPREC-ASSISTANT" aria-label="Caprec Assistant">
+  <header id="dragRegion" data-tauri-drag-region title="Drag to move">
+    <div class="title-block" data-tauri-drag-region>
+      <div class="title-line" data-tauri-drag-region>
+        <span class="caprec-mark" aria-hidden="true"></span>
+        <div data-tauri-drag-region>
+          <h1 data-tauri-drag-region>Assistant</h1>
+        </div>
+      </div>
+    </div>
+    <button id="liveButton" type="button" data-state="" title="Live control: speak or type a request and let the model see your screen and act">Live</button>
+    <button id="listenButton" type="button" data-state="" title="Listen to your microphone and computer audio">Listen</button>
+    <button id="hideButton" type="button" aria-label="Hide assistant" title="Hide assistant (does not cancel a request)">×</button>
+  </header>
+
+  <div class="workspace">
+    <form id="askForm" novalidate>
+      <div class="field-head">
+        <label for="question" id="questionLabel">Question</label>
+        <span id="questionCount">0 / 20,000</span>
+      </div>
+      <textarea id="question" rows="3" placeholder="Ask about your screen, or say what to do…" aria-describedby="questionHint questionError" spellcheck="true"></textarea>
+      <div class="question-meta">
+        <span id="questionHint" class="question-hint">Your screen is sent only while Caprec works on what you ask.</span>
+        <button id="planNote" type="button" title="Open your ChatGPT usage settings" hidden>Using ChatGPT plan · Manage usage</button>
+      </div>
+      <div id="questionError" role="alert" hidden></div>
+    </form>
+
+    <section id="listenContext" aria-label="Conversation" hidden>
+      <details id="transcriptDetails" open><summary>Transcript</summary><div id="listenTranscript"></div></details>
+      <details id="insightsDetails"><summary>Insights</summary><div id="listenInsights"></div></details>
+      <div id="listenError" role="status"></div>
+      <button id="clearListen" type="button" title="Clears this panel; a saved file is kept">Clear transcript</button>
+      <button id="showListen" type="button" hidden>Show saved file</button>
+    </section>
+
+    <section id="livePanel" class="answer-panel" aria-label="Live control" hidden>
+      <div class="answer-head">
+        <strong id="liveTitle">Live</strong>
+        <span id="liveStatus" role="status" aria-live="polite">Starting…</span>
+        <button id="liveCopyButton" type="button" hidden>Copy</button>
+        <button id="liveStopButton" type="button">Stop</button>
+      </div>
+      <div id="liveScroll">
+        <div id="liveText"></div>
+        <div id="liveLog"></div>
+      </div>
+      <div id="liveConfirm" role="alertdialog" aria-label="Confirm Live action" hidden>
+        <div id="liveConfirmText"></div>
+        <div class="confirm-buttons">
+          <button id="liveConfirmCancel" type="button">Cancel</button>
+          <button id="liveConfirmYes" type="button" class="primary">Confirm</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="answerPanel" class="answer-panel" aria-label="Assistant answer">
+      <div class="answer-head">
+        <strong>Answer</strong>
+        <span id="answerKind">Plain text</span>
+        <button id="copyButton" type="button" disabled>Copy</button>
+      </div>
+      <div id="output">
+        <div id="emptyState" class="state">
+          <div class="empty-symbol" aria-hidden="true">✳</div>
+          <h2 id="emptyTitle">Your screen, in context</h2>
+          <p id="emptyText">Ask about the display under your pointer, or tell Caprec what to do: open apps, find things, write and click for you.</p>
+          <div class="suggestions" aria-label="Question starters">
+            <button class="suggestion" type="button" data-suggestion="Summarize this screen">Summarize</button>
+            <button class="suggestion" type="button" data-suggestion="Explain the error shown here">Explain an error</button>
+            <button class="suggestion" type="button" data-suggestion="Read the visible text exactly">Read text</button>
+          </div>
+        </div>
+        <div id="busyState" class="state" role="status" aria-live="polite" hidden>
+          <div class="spinner" aria-hidden="true"></div>
+          <h2 id="busyTitle">Asking about this screen…</h2>
+          <p id="busyText">Caprec is capturing the active display and sending it with your question.</p>
+          <div class="progress-track" role="progressbar" aria-label="Request in progress"><span></span></div>
+        </div>
+        <div id="errorState" class="state" role="alert" hidden>
+          <div class="error-symbol" aria-hidden="true">!</div>
+          <h2>Couldn’t get an answer</h2>
+          <p id="errorText"></p>
+          <button id="retryButton" type="button">Try again</button>
+        </div>
+        <pre id="answer" tabindex="0" hidden></pre>
+      </div>
+      <div id="answerFooter" hidden><span id="answerNote" role="status"></span></div>
+    </section>
+  </div>
+
+  <footer class="actions">
+    <div id="actionHint">Enter to ask · Shift+Enter for a new line · Esc to hide</div>
+    <div class="action-buttons">
+      <button id="cancelButton" type="button" disabled hidden>Cancel</button>
+      <button id="askButton" class="primary" type="submit" form="askForm" disabled>Ask</button>
+    </div>
+  </footer>
+</main>
+
+<script>
+  'use strict';
+
+  const invoke = window.__TAURI__.core.invoke;
+  const listen = window.__TAURI__.event.listen;
+  const $ = id => document.getElementById(id);
+  const MAX_QUESTION = 20000;
+  const MAX_ANSWER = 100000;
+  const ASK_HINT = 'Your screen is sent only while Caprec works on what you ask.';
+  const TALK_HINT = 'Your screen and the recent conversation are sent while Caprec works on what you ask.';
+  const DEFAULT_HINT = 'Enter to ask · Shift+Enter for a new line · Esc to hide';
+
+  const question = $('question');
+  const output = $('output');
+  const answer = $('answer');
+  const askButton = $('askButton');
+  const cancelButton = $('cancelButton');
+  const copyButton = $('copyButton');
+  const retryButton = $('retryButton');
+
+  let generation = 0;
+  let activeRequest = null;
+  let deferredRequest = null;
+  let lastQuestion = '';
+  let restoreLastQuestion = false;
+  let isHidden = document.hidden;
+  let answerText = '';
+  let copyTimer = 0;
+  let listening = '';
+  let listenTranscript = '';
+  let insightVersion = 0;
+  let insightPending = false;
+  let insightDone = false; // the conversation ended while a summary was being written
+  let turnsSinceInsight = 0;
+  let listenGeneration = 0;
+  const listenButton = $('listenButton');
+  const liveButton = $('liveButton');
+  let live = '';
+  let liveVoice = false;   // the microphone is on (Live button); typed requests run without it
+  let liveBusy = false;    // working on a request
+  let liveWorked = false;  // this session has answered or acted
+  let typedRequest = '';   // sent in a typed session, for the plain-answer fallback
+  let planOn = false;      // Live runs on the user's ChatGPT plan
+  let noControl = '';      // why this server cannot run actions, until the panel is reopened
+  let liveGeneration = 0;
+  let liveText = '';
+  let liveError = '';
+  const livePanel = $('livePanel');
+  const liveStatus = $('liveStatus');
+  const liveTextEl = $('liveText');
+  const liveLogEl = $('liveLog');
+  const liveStopButton = $('liveStopButton');
+  const liveConfirm = $('liveConfirm');
+  const liveConfirmText = $('liveConfirmText');
+  const liveConfirmYes = $('liveConfirmYes');
+  const liveConfirmCancel = $('liveConfirmCancel');
+  let liveConfirmNonce = 0;
+  const answerPanel = $('answerPanel');
+
+  function hideLiveConfirm() {
+    liveConfirmNonce = 0;
+    liveConfirm.hidden = true;
+    liveConfirmText.textContent = '';
+    liveConfirmYes.disabled = false;
+    liveConfirmCancel.disabled = false;
+  }
+
+  function appendLiveLog(value, bad = false) {
+    const line = truncateTo(String(value || '').trim(), 2000);
+    if (!line) return;
+    // One element per line, so a red error does not recolor the lines around it.
+    const row = document.createElement('div');
+    row.textContent = line;
+    if (bad) row.className = 'bad';
+    liveLogEl.append(row);
+    while (liveLogEl.childElementCount > 200) liveLogEl.firstElementChild.remove();
+    $('liveScroll').scrollTop = $('liveScroll').scrollHeight;
+  }
+
+  function applyLiveUI() {
+    const on = Boolean(live), voice = on && liveVoice;
+    livePanel.hidden = !on;
+    answerPanel.hidden = on;
+    $('liveTitle').textContent = voice ? 'Live' : 'Assistant';
+    $('questionLabel').textContent = voice ? 'Request' : 'Question or request';
+    question.placeholder = voice ? 'Tell Caprec what to do… (or just speak)' : 'Ask about your screen, or say what to do…';
+    $('questionHint').textContent = voice
+      ? 'Live sends what you say to your speech-to-text server, and a screenshot plus the front app\u2019s controls to the model at each step, until you stop.'
+      : listenTranscript
+        ? TALK_HINT
+        : ASK_HINT;
+    updateQuestion();
+    updateControls();
+  }
+
+  function resetLiveLocal() {
+    live = '';
+    liveVoice = liveBusy = liveWorked = false;
+    typedRequest = '';
+    liveText = '';
+    liveError = '';
+    liveStatus.textContent = 'Starting…';
+    liveTextEl.textContent = '';
+    liveLogEl.replaceChildren();
+    hideLiveConfirm();
+    $('liveScroll').scrollTop = 0;
+  }
+
+  function stopLiveLocal() {
+    liveGeneration++;
+    resetLiveLocal();
+    applyLiveUI();
+    $('actionHint').textContent = DEFAULT_HINT;
+  }
+
+  async function toggleLive() {
+    if (live && liveVoice) {
+      stopLiveLocal();
+      try { await invoke('live_stop'); } catch (error) { $('actionHint').textContent = errorText(error); }
+      return;
+    }
+    if (activeRequest || listening) return;
+    const ticket = ++liveGeneration;
+    const typed = Boolean(live);
+    resetLiveLocal();
+    live = 'starting';
+    liveVoice = true;
+    $('questionError').hidden = true;
+    $('questionError').textContent = '';
+    applyLiveUI();
+    try {
+      if (typed) await invoke('live_stop');
+      if (ticket !== liveGeneration) return;
+      await invoke('live_start', { id: ticket, voice: true });
+      if (ticket !== liveGeneration) return;
+      live = 'active';
+      applyLiveUI();
+      $('actionHint').textContent = 'Live: speak or type a request · Stop or Esc to end';
+    } catch (error) {
+      if (ticket !== liveGeneration) return;
+      resetLiveLocal();
+      applyLiveUI();
+      $('questionError').textContent = errorText(error);
+      $('questionError').hidden = false;
+      $('actionHint').textContent = 'Live control did not start';
+    }
+  }
+
+  // A typed request runs like Live, with the same actions and the same Confirm card, only without
+  // the microphone. The session stays open for follow-ups. Where Caprec cannot act (no permission,
+  // no OpenAI-style server), the question still gets a plain answer, with the reason under it.
+  async function askOrAct(text) {
+    if (noControl) return askPlain(text, noControl);
+    const ticket = ++liveGeneration;
+    resetLiveLocal();
+    live = 'starting';
+    applyLiveUI();
+    try {
+      await invoke('live_start', { id: ticket, voice: false });
+    } catch (error) {
+      if (ticket !== liveGeneration) return;
+      resetLiveLocal();
+      applyLiveUI();
+      return askPlain(text, errorText(error));
+    }
+    if (ticket !== liveGeneration) return;
+    live = 'active';
+    applyLiveUI();
+    await sendLiveCommand();
+  }
+
+  async function sendLiveCommand() {
+    if (live !== 'active') return;
+    const text = question.value.trim();
+    if (!text) {
+      $('questionError').textContent = 'Type a request first.';
+      $('questionError').hidden = false;
+      question.setAttribute('aria-invalid', 'true');
+      question.focus();
+      return;
+    }
+    if (charCount(text) > MAX_QUESTION) {
+      $('questionError').textContent = 'Keep the request under 20,000 characters.';
+      $('questionError').hidden = false;
+      question.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    $('questionError').hidden = true;
+    $('questionError').textContent = '';
+    question.setAttribute('aria-invalid', 'false');
+    const ticket = liveGeneration;
+    try {
+      typedRequest = text;
+      liveBusy = true;
+      question.value = '';
+      appendLiveLog('You: ' + truncateTo(text, 300));
+      liveStatus.textContent = 'Working…';
+      updateQuestion();
+      updateControls();
+      if (!liveVoice) $('actionHint').textContent = 'Move the mouse or press a key to take over · Esc to stop';
+      await invoke('live_command', { id: ticket, text, transcript: listenTranscript });
+    } catch (error) {
+      if (ticket !== liveGeneration) return;
+      liveBusy = false;
+      if (!question.value) question.value = text;
+      updateQuestion();
+      updateControls();
+      $('questionError').textContent = errorText(error);
+      $('questionError').hidden = false;
+    }
+  }
+
+  liveButton.addEventListener('click', toggleLive);
+  liveStopButton.addEventListener('click', () => {
+    stopLiveLocal();
+    invoke('live_stop').catch(error => { $('actionHint').textContent = errorText(error); });
+  });
+
+  $('liveCopyButton').addEventListener('click', async () => {
+    const button = $('liveCopyButton');
+    try { await invoke('copy_text', { text: liveText }); button.textContent = 'Copied'; }
+    catch (error) { appendLiveLog(errorText(error), true); }
+    setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+  });
+
+  async function answerLiveConfirm(approve) {
+    if (!liveConfirmNonce) return;
+    const nonce = liveConfirmNonce;
+    liveConfirmYes.disabled = true;
+    liveConfirmCancel.disabled = true;
+    try {
+      await invoke('live_confirm', { id: liveGeneration, nonce, approve });
+    } catch (error) {
+      appendLiveLog(errorText(error), true);
+      hideLiveConfirm();
+    }
+  }
+  liveConfirmYes.addEventListener('click', () => answerLiveConfirm(true));
+  liveConfirmCancel.addEventListener('click', () => answerLiveConfirm(false));
+  listen('live-confirm', ({ payload }) => {
+    if (!payload || payload.id !== liveGeneration || !live) return;
+    liveConfirmNonce = Number(payload.nonce) || 0;
+    if (!liveConfirmNonce) return;
+    const text = typeof payload.text === 'string' ? truncateTo(payload.text, 400) : '';
+    liveConfirmText.textContent = 'Allow Caprec to ' + text + '?';
+    liveConfirm.hidden = false;
+    liveConfirmYes.disabled = false;
+    liveConfirmCancel.disabled = false;
+  }).catch(() => {});
+  listen('live-confirm-done', ({ payload }) => {
+    if (!payload || payload.id !== liveGeneration) return;
+    if (payload.nonce && Number(payload.nonce) !== liveConfirmNonce) return;
+    hideLiveConfirm();
+  }).catch(() => {});
+
+  listen('live-update', ({ payload }) => {
+    if (!payload || payload.id !== liveGeneration || !live) return;
+    const text = typeof payload.text === 'string' ? payload.text : '';
+    if (payload.kind === 'state' || payload.kind === 'idle') {
+      liveBusy = payload.kind === 'state';
+      liveStatus.textContent = truncateTo(text || 'Working…', 200);
+      if (!liveBusy && !liveVoice) $('actionHint').textContent = DEFAULT_HINT;
+      updateControls();
+    } else if (payload.kind === 'turn') {
+      liveText = '';
+      liveTextEl.textContent = '';
+      $('liveScroll').scrollTop = $('liveScroll').scrollHeight;
+    } else if (payload.kind === 'reply') {
+      liveText = truncateTo(liveText + text, MAX_ANSWER);
+      liveTextEl.textContent = liveText;
+      liveWorked = true;
+      updateControls();
+      $('liveScroll').scrollTop = $('liveScroll').scrollHeight;
+    } else if (payload.kind === 'action') {
+      appendLiveLog(text, payload.error === true);
+      liveWorked = true;
+    } else if (payload.kind === 'error') {
+      liveError = errorText(text);
+      liveStatus.textContent = 'Stopped';
+      appendLiveLog(liveError, true);
+      $('actionHint').textContent = liveError;
+    } else if (payload.kind === 'ended') {
+      const error = liveError;
+      const wasActive = Boolean(live);
+      const unanswered = wasActive && error && !liveVoice && !liveWorked ? typedRequest : '';
+      // A failed plan request is not sent again elsewhere: another server may bill separately.
+      const retry = planOn ? '' : unanswered;
+      liveGeneration++;
+      resetLiveLocal();
+      applyLiveUI();
+      if (retry) {
+        noControl = error;
+        askPlain(retry, noControl);
+        return;
+      }
+      if (wasActive && error) {
+        $('questionError').textContent = error;
+        $('questionError').hidden = false;
+        if (unanswered && !question.value.trim()) { question.value = unanswered; updateQuestion(); $('questionError').textContent = error; $('questionError').hidden = false; }
+      }
+      $('actionHint').textContent = wasActive && error ? 'Live stopped' : DEFAULT_HINT;
+    }
+  }).catch(error => {
+    $('actionHint').textContent = 'The Live listener is unavailable: ' + errorText(error);
+  });
+  function setListenTranscript(text) {
+    listenTranscript = text;
+    const transcript = $('listenTranscript');
+    const atEnd = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 20;
+    transcript.textContent = text;
+    if (atEnd) transcript.scrollTop = transcript.scrollHeight;
+    $('listenContext').hidden = !text;
+    if (!liveVoice) $('questionHint').textContent = text
+      ? TALK_HINT
+      : ASK_HINT;
+  }
+  function clearListenContext() {
+    insightVersion++;
+    insightDone = false;
+    turnsSinceInsight = 0;
+    $('showListen').hidden = true;
+    setListenTranscript('');
+    $('listenInsights').textContent = '';
+    $('listenError').textContent = '';
+  }
+  $('clearListen').addEventListener('click', clearListenContext);
+  $('showListen').addEventListener('click', () => invoke('assistant_listen_reveal').catch(error => { $('listenError').textContent = errorText(error); }));
+  for (const [opened, other] of [['transcriptDetails', 'insightsDetails'], ['insightsDetails', 'transcriptDetails']]) {
+    $(opened).addEventListener('toggle', () => {
+      if ($(opened).open) $(other).open = false;
+    });
+  }
+
+  async function refreshInsights(force = false) {
+    if (insightPending) { insightDone ||= force; return; }
+    if (!listenTranscript || (!force && turnsSinceInsight < 5)) return;
+    const version = insightVersion;
+    insightPending = true;
+    turnsSinceInsight = 0;
+    try {
+      const text = await invoke('assistant_listen_insights', { transcript: listenTranscript, done: force });
+      if (version === insightVersion) $('listenInsights').textContent = truncateTo(text, 4000);
+    } catch (error) {
+      if (version === insightVersion) $('listenInsights').textContent = errorText(error);
+    } finally {
+      insightPending = false;
+      const done = insightDone;
+      insightDone = false;
+      if (done || turnsSinceInsight >= 5) refreshInsights(done);
+    }
+  }
+
+  const listenUpdates = listen('listen-update', ({ payload }) => {
+    if (payload.id !== listenGeneration || !listening) return;
+    if (payload.error) {
+      $('listenContext').hidden = false;
+      $('listenError').textContent = payload.source + ' · ' + payload.text;
+      return;
+    }
+    if (payload.saved) $('showListen').hidden = false;
+    const turn = payload.source + ': ' + payload.text.trim();
+    const combined = listenTranscript ? listenTranscript + '\n' + turn : turn;
+    setListenTranscript(Array.from(combined).slice(-MAX_QUESTION).join(''));
+    turnsSinceInsight++;
+    refreshInsights();
+  });
+  listenUpdates.catch(error => {
+    listenButton.disabled = true;
+    $('actionHint').textContent = errorText(error);
+  });
+
+  function errorText(error) {
+    let text;
+    if (typeof error === 'string') text = error;
+    else if (error && typeof error.message === 'string') text = error.message;
+    else text = String(error || 'Unknown error');
+    text = text.trim() || 'Unknown error';
+    const chars = Array.from(text);
+    return chars.length > 2000 ? chars.slice(0, 1999).join('') + '…' : text;
+  }
+
+  // Character counts are Unicode scalar values, matching the Rust limit; String#length and
+  // maxlength count UTF-16 units, which would halve the budget for emoji and split surrogates.
+  function charCount(text) {
+    return Array.from(text).length;
+  }
+
+  function truncateTo(text, limit) {
+    const chars = Array.from(text);
+    return chars.length > limit ? chars.slice(0, limit).join('') : text;
+  }
+
+  function updateQuestion() {
+    const length = charCount(question.value);
+    $('questionCount').textContent = length.toLocaleString() + ' / 20,000';
+    $('questionCount').classList.toggle('over', length > MAX_QUESTION);
+    askButton.disabled = live
+      ? (live !== 'active' || !question.value.trim())
+      : (Boolean(activeRequest) || !question.value.trim());
+  }
+
+  function clearAnswerNote() {
+    clearTimeout(copyTimer);
+    $('answerFooter').hidden = true;
+    $('answerFooter').classList.remove('bad');
+    $('answerNote').textContent = '';
+  }
+
+  function setAnswerNote(text, bad = false) {
+    clearTimeout(copyTimer);
+    $('answerNote').textContent = text;
+    $('answerFooter').classList.toggle('bad', bad);
+    $('answerFooter').hidden = !text;
+  }
+
+  function setMode(mode) {
+    $('emptyState').hidden = mode !== 'empty';
+    $('busyState').hidden = mode !== 'busy';
+    $('errorState').hidden = mode !== 'error';
+    answer.hidden = mode !== 'answer';
+    copyButton.disabled = mode !== 'answer' || !answerText;
+    $('answerPanel').setAttribute('aria-busy', String(mode === 'busy'));
+    if (mode !== 'answer') {
+      answerText = '';
+      answer.textContent = '';
+      $('answerKind').textContent = 'Plain text';
+      clearAnswerNote();
+    }
+  }
+
+  function updateControls() {
+    const busy = Boolean(activeRequest);
+    const cancelling = busy && activeRequest.cancelled;
+    const onLive = Boolean(live);
+    askButton.disabled = onLive
+      ? (live !== 'active' || !question.value.trim())
+      : (busy || !question.value.trim());
+    const voice = onLive && liveVoice;
+    $('liveCopyButton').hidden = !liveText;
+    // Nothing running in a typed session: the same button starts a fresh conversation.
+    liveStopButton.textContent = voice || liveBusy || live === 'starting' ? 'Stop' : 'New';
+    listenButton.disabled = voice || (busy && !listening) || listening === 'starting' || listening === 'transcribing';
+    listenButton.dataset.state = listening;
+    listenButton.setAttribute('aria-pressed', String(listening === 'recording'));
+    listenButton.textContent = listening === 'recording' ? 'Stop listening' :
+      listening === 'transcribing' ? 'Finishing…' : listening === 'starting' ? 'Starting…' : 'Listen';
+    liveButton.disabled = live === 'starting' || (!voice && (busy || Boolean(listening)));
+    liveButton.dataset.state = voice ? live : '';
+    liveButton.textContent = voice ? (live === 'starting' ? 'Starting…' : 'Stop live') : 'Live';
+    liveButton.setAttribute('aria-pressed', String(voice && live === 'active'));
+    $('clearListen').disabled = Boolean(listening);
+    askButton.textContent = onLive ? 'Send' : busy ? (cancelling ? 'Waiting…' : 'Asking…') : 'Ask';
+    cancelButton.disabled = !busy || cancelling;
+    cancelButton.hidden = !busy || onLive;
+    retryButton.disabled = busy;
+    copyButton.disabled = answer.hidden || !answerText;
+  }
+
+  function showEmpty(title, text) {
+    $('emptyTitle').textContent = title;
+    $('emptyText').textContent = text;
+    setMode('empty');
+    $('actionHint').textContent = listening === 'recording' ? 'Listening to your microphone and computer audio' : DEFAULT_HINT;
+    updateControls();
+  }
+
+  function showBusy() {
+    if (!activeRequest) return;
+    if (activeRequest.cancelled) {
+      $('busyTitle').textContent = 'Cancelling…';
+      $('busyText').textContent = 'Waiting for the provider to finish. A late answer will be ignored, and Ask stays unavailable until then.';
+      $('actionHint').textContent = 'Cancellation requested · no duplicate request will be sent';
+    } else if (activeRequest.invalidated) {
+      $('busyTitle').textContent = 'Previous request is still running';
+      $('busyText').textContent = 'Hiding did not cancel it. Its late answer will be ignored, and you can still cancel while it finishes.';
+      $('actionHint').textContent = 'Waiting for the previous request · Escape to cancel';
+    } else {
+      $('busyTitle').textContent = activeRequest.transcript ? 'Asking about the conversation…' : 'Asking about this screen…';
+      $('busyText').textContent = activeRequest.transcript
+        ? 'Sending the screen and recent conversation with your question.'
+        : 'Capturing the active display and sending it with your question.';
+      $('actionHint').textContent = 'One request at a time · Escape to cancel';
+    }
+    setMode('busy');
+    updateControls();
+  }
+
+  function restoreQuestion(request) {
+    if (!question.value.trim()) question.value = request.question;
+    updateQuestion();
+  }
+
+  function showInvalidated(request) {
+    if (deferredRequest === request) deferredRequest = null;
+    restoreQuestion(request);
+    restoreLastQuestion = false;
+    if (request.cancelled) {
+      showEmpty('Request cancelled', 'No late answer was used. Your question is ready whenever you want to try again.');
+    } else {
+      showEmpty('Hidden request finished', 'The answer arrived after the window was hidden, so it was discarded. Your question is ready to ask again.');
+    }
+  }
+
+  function showError(error, request) {
+    if (request) restoreQuestion(request);
+    $('errorText').textContent = errorText(error);
+    setMode('error');
+    $('actionHint').textContent = 'Your question was kept · check the provider or try again';
+    updateControls();
+  }
+
+  function showAnswer(value, request) {
+    if (typeof value !== 'string' || !value.trim()) {
+      showError('The provider returned an empty or invalid answer.', request);
+      return;
+    }
+    const truncated = charCount(value) > MAX_ANSWER;
+    answerText = truncateTo(value, MAX_ANSWER);
+    answer.textContent = answerText;
+    setMode('answer');
+    $('answerKind').textContent = truncated ? 'Plain text · truncated' : 'Plain text';
+    if (truncated) setAnswerNote('Answer truncated to 100,000 characters.');
+    output.scrollTop = 0;
+    $('actionHint').textContent = listening === 'recording' ? 'Listening to your microphone and computer audio' : DEFAULT_HINT;
+    updateControls();
+  }
+
+  function finishRequest(request, error, value) {
+    if (activeRequest !== request) return;
+    activeRequest = null;
+
+    // Cancellation and hiding invalidate the local UI generation. The request may still
+    // finish natively, but neither its answer nor its error may reach the renderer state.
+    if (request.cancelled || request.invalidated || request.id !== generation) {
+      if (isHidden) deferredRequest = request;
+      else showInvalidated(request);
+      return;
+    }
+    if (error !== null) showError(error, request);
+    else {
+      showAnswer(value, request);
+      if (request.note && answerText) setAnswerNote('Answer only, Caprec can’t act here: ' + request.note);
+    }
+  }
+
+  async function askNow() {
+    if (live) {
+      await sendLiveCommand();
+      return;
+    }
+    if (activeRequest) {
+      if (!isHidden) showBusy();
+      return;
+    }
+    if (deferredRequest && !isHidden) showInvalidated(deferredRequest);
+
+    const text = question.value.trim();
+    if (!text) {
+      $('questionError').textContent = 'Type a question first.';
+      $('questionError').hidden = false;
+      question.setAttribute('aria-invalid', 'true');
+      question.focus();
+      updateControls();
+      return;
+    }
+    if (charCount(text) > MAX_QUESTION) {
+      $('questionError').textContent = 'Keep the question under 20,000 characters.';
+      $('questionError').hidden = false;
+      question.setAttribute('aria-invalid', 'true');
+      updateControls();
+      return;
+    }
+
+    $('questionError').hidden = true;
+    $('questionError').textContent = '';
+    question.setAttribute('aria-invalid', 'false');
+    await askOrAct(text);
+  }
+
+  async function askPlain(text, note) {
+    const request = {
+      note,
+      id: ++generation,
+      question: text,
+      transcript: listenTranscript,
+      cancelled: false,
+      invalidated: false
+    };
+    activeRequest = request;
+    lastQuestion = text;
+    question.value = '';
+    updateQuestion();
+    showBusy();
+
+    try {
+      const value = await invoke('assistant_ask', { id: request.id, question: text, transcript: request.transcript });
+      finishRequest(request, null, value);
+    } catch (error) {
+      finishRequest(request, error, null);
+    }
+  }
+
+  async function cancelNow() {
+    const request = activeRequest;
+    if (!request || request.cancelled) return;
+    request.cancelled = true;
+    request.invalidated = true;
+    generation++;
+    showBusy();
+    try {
+      // The request id travels with Cancel: if this reaches native code before its Ask, that Ask is
+      // rejected instead of capturing the screen and calling the provider anyway.
+      await invoke('assistant_cancel', { id: request.id });
+    } catch (error) {
+      if (activeRequest === request && !isHidden) {
+        $('busyText').textContent = 'The cancel signal failed: ' + errorText(error) + ' A late answer will still be ignored.';
+      }
+    }
+  }
+
+  function resetListen() {
+    listenGeneration++;
+    listening = '';
+    updateControls();
+  }
+
+  async function toggleListen() {
+    if (live && liveVoice) return;
+    if ((activeRequest && !listening) || (listening && listening !== 'recording')) return;
+    const stopping = listening === 'recording';
+    const ticket = stopping ? listenGeneration : ++listenGeneration;
+    listening = stopping ? 'transcribing' : 'starting';
+    updateControls();
+    try {
+      if (stopping) {
+        $('actionHint').textContent = 'Finishing transcription…';
+        await invoke('assistant_listen_finish');
+        if (ticket !== listenGeneration) return;
+        resetListen();
+        refreshInsights(true);
+        $('actionHint').textContent = listenTranscript ? ($('showListen').hidden ? 'Conversation ready' : 'Conversation saved') : 'No speech heard';
+      } else {
+        clearListenContext();
+        await listenUpdates;
+        if (ticket !== listenGeneration) return;
+        await invoke('assistant_listen_start', { id: ticket });
+        if (ticket !== listenGeneration) return;
+        listening = 'recording';
+        $('listenContext').hidden = false;
+        $('actionHint').textContent = 'Listening to your microphone and computer audio';
+        updateControls();
+      }
+    } catch (error) {
+      if (ticket !== listenGeneration) return;
+      resetListen();
+      $('actionHint').textContent = errorText(error);
+    }
+  }
+
+  listenButton.addEventListener('click', toggleListen);
+
+  function markHidden() {
+    if (isHidden) return;
+    isHidden = true;
+    if (live) {
+      liveGeneration++;
+      resetLiveLocal();
+      applyLiveUI();
+      invoke('live_stop').catch(() => {});
+    }
+    if (listening) {
+      resetListen();
+      $('actionHint').textContent = DEFAULT_HINT;
+    }
+    generation++;
+    if (activeRequest) {
+      activeRequest.invalidated = true;
+      restoreLastQuestion = true;
+    }
+  }
+
+  async function hideNow() {
+    markHidden();
+    try {
+      await invoke('assistant_hide');
+    } catch (error) {
+      if (!document.hidden) {
+        reveal(false);
+        $('actionHint').textContent = 'Couldn’t hide: ' + errorText(error);
+      }
+    }
+  }
+
+  function reveal(submitQuestion) {
+    isHidden = false;
+    noControl = '';
+    if (!live) applyLiveUI();
+    if (deferredRequest) showInvalidated(deferredRequest);
+    else if (activeRequest) showBusy();
+    else if ((restoreLastQuestion || deferredRequest) && !question.value.trim() && lastQuestion) {
+      question.value = lastQuestion;
+      updateQuestion();
+      restoreLastQuestion = false;
+    }
+    question.focus();
+    // The native Ask shortcut focuses this window. A question already in the composer
+    // is intentional input, so submit it once; activeRequest still blocks duplicates.
+    if (submitQuestion && question.value.trim()) askNow();
+  }
+
+  $('askForm').addEventListener('submit', event => {
+    event.preventDefault();
+    askNow();
+  });
+  document.querySelectorAll('[data-suggestion]').forEach(button => {
+    button.addEventListener('click', () => {
+      question.value = button.dataset.suggestion;
+      $('questionError').hidden = true;
+      $('questionError').textContent = '';
+      question.setAttribute('aria-invalid', 'false');
+      updateQuestion();
+      question.focus();
+    });
+  });
+  cancelButton.addEventListener('click', cancelNow);
+  retryButton.addEventListener('click', askNow);
+  $('hideButton').addEventListener('click', hideNow);
+  copyButton.addEventListener('click', async () => {
+    if (!answerText) return;
+    const copiedText = answerText;
+    try {
+      await invoke('copy_text', { text: copiedText });
+      if (answerText !== copiedText) return;
+      setAnswerNote('Copied to clipboard.');
+      copyTimer = setTimeout(() => {
+        if (answerText === copiedText) clearAnswerNote();
+      }, 1800);
+    } catch (error) {
+      if (answerText === copiedText) setAnswerNote('Couldn’t copy: ' + errorText(error), true);
+    }
+  });
+
+  question.addEventListener('input', () => {
+    $('questionError').hidden = true;
+    $('questionError').textContent = '';
+    question.setAttribute('aria-invalid', 'false');
+    updateQuestion();
+  });
+
+  question.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      askNow();
+    }
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (live && (liveVoice || liveBusy || live === 'starting')) {
+        stopLiveLocal();
+        invoke('live_stop').catch(error => { $('actionHint').textContent = errorText(error); });
+      } else if (listening) {
+        resetListen();
+        $('actionHint').textContent = DEFAULT_HINT;
+        invoke('assistant_listen_cancel').catch(error => {
+          $('actionHint').textContent = errorText(error);
+        });
+      } else if (activeRequest) cancelNow();
+      else hideNow();
+      return;
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) markHidden();
+    else reveal(false);
+  });
+  window.addEventListener('focus', () => {
+    if (isHidden) reveal(false);
+  });
+
+  listen('assistant-answer-delta', ({ payload: [id, text] }) => {
+    if (!activeRequest || activeRequest.id !== id || activeRequest.cancelled || activeRequest.invalidated || isHidden) return;
+    activeRequest.partial = (activeRequest.partial || '') + text;
+    $('busyState').hidden = true;
+    answer.hidden = false;
+    answer.textContent = truncateTo(activeRequest.partial, MAX_ANSWER);
+  }).catch(error => {
+    $('actionHint').textContent = errorText(error);
+  });
+
+  const showPlan = () => invoke('get_settings').then(s => {
+    planOn = s.chatgpt_plan && !s.live_url.trim();
+    $('planNote').hidden = !planOn || Boolean(s.ask_url.trim());
+  }).catch(() => {});
+  $('planNote').onclick = () => invoke('open_link', { url: 'https://chatgpt.com/settings/usage' });
+  listen('settings-changed', showPlan);
+  showPlan();
+
+  listen('assistant-focus-ask', () => reveal(true)).catch(error => {
+    $('questionError').textContent = 'The Ask shortcut listener is unavailable: ' + errorText(error);
+    $('questionError').hidden = false;
+  });
+  listen('assistant-visibility', ({ payload }) => {
+    if (payload) reveal(false);
+    else markHidden();
+  }).catch(error => {
+    $('questionError').textContent = 'The visibility listener is unavailable: ' + errorText(error);
+    $('questionError').hidden = false;
+  });
+
+  updateQuestion();
+  updateControls();
+  applyLiveUI();
+  $('actionHint').textContent = DEFAULT_HINT;
+</script>
+</body>
+</html>

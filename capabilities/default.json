@@ -1,0 +1,11 @@
+{
+  "identifier": "default",
+  "description": "All Caprec windows: events plus the few window calls the pages make.",
+  "windows": ["*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-focus"
+  ]
+}

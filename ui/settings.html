@@ -1,0 +1,607 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Caprec settings</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { padding: 18px 22px 70px; overflow: auto; user-select: text; -webkit-user-select: text; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 0 8px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .box > label, .box > .line { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
+  .box > :first-child { border-top: 0; }
+  .box label span:first-child, .box .line span:first-child { flex: 1; }
+  input.key { width: 150px; text-align: center; font-family: ui-monospace, monospace; }
+  input.key:focus { outline: 2px solid var(--accent); }
+  #dir { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--muted); }
+  #meter { width: 140px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; flex: none; }
+  #meter i { display: block; height: 100%; width: 0; background: #34c759; transition: width .3s; }
+  input.wide, textarea.wide { width: 300px; font: inherit; }
+  #models [hidden], #ai [hidden] { display: none !important; }
+  details.box > summary { padding: 9px 12px; cursor: pointer; color: var(--muted); }
+  details.box > label, details.box > .line { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
+  details.box label span:first-child, details.box .line span:first-child { flex: 1; }
+  .chatgpt { display: inline-flex; align-items: center; gap: 8px; background: #000; color: #fff; border-color: #555; }
+  .chatgpt:hover { background: #222; }
+  .chatgpt svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+  .model-fields { display: grid; gap: 0; }
+  .model-fields > label, .model-fields > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
+  .model-fields input, .model-fields select { width: min(62%, 320px); }
+  .model-fields small { flex: 1; }
+  #whisperModels > div { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
+  #whisperModels > div > span { flex: 1; }
+  #whisperModels progress { width: 120px; }
+  #whisperAdvanced { padding: 9px 12px; border-top: 1px solid var(--line); }
+  #whisperAdvanced summary { cursor: default; }
+  #whisperAdvanced label { display: flex; align-items: center; gap: 10px; padding-top: 9px; }
+  #whisperAdvanced label span:first-child { flex: 1; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 22px; background: var(--bg); border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+</style></head>
+<body>
+<h2>Saving</h2>
+<div class="box">
+  <div class="line"><span>Captures folder</span><span id="dir"></span><button id="choose">Change…</button></div>
+  <label><span>Copy every new capture to the clipboard</span><input type="checkbox" data-k="copy_after_capture"></label>
+  <label><span>Upload every new capture and copy its share link instead</span><input type="checkbox" data-k="share_after_capture"></label>
+  <label><span>Before sharing a screenshot that shows emails, keys, card or phone numbers</span><select data-k="share_check"><option value="ask">Ask: open it in the editor</option><option value="blur">Blur them, then share</option><option value="off">Don't check</option></select></label>
+  <label><span>Open the editor after a screenshot</span><input type="checkbox" data-k="edit_after_screenshot"></label>
+  <label><span>Open the player after a recording</span><input type="checkbox" data-k="open_after_recording"></label>
+  <label><span>Open Caprec at login</span><input type="checkbox" data-k="open_at_login"></label>
+</div>
+
+<h2>Launcher</h2>
+<div class="box">
+  <label><span>Show launcher</span><input type="checkbox" data-k="launcher"></label>
+  <label><span>Screen edge <small class="muted">(or drag the handle)</small></span><select data-k="launcher_side"><option value="right">Right</option><option value="left">Left</option></select></label>
+  <label><span>Auto-hide <small class="muted">Move the pointer to the edge near the launcher to reveal it.</small></span><input type="checkbox" data-k="launcher_autohide"></label>
+</div>
+
+<h2>Recording</h2>
+<div class="box">
+  <label><span>Microphone</span><input type="checkbox" data-k="mic"></label>
+  <label><span>System audio (sound from your Mac)</span><input type="checkbox" data-k="system_audio"></label>
+  <label><span>Reduce background noise</span><input type="checkbox" data-k="noise_reduction"></label>
+  <label><span>Highlight mouse clicks</span><input type="checkbox" data-k="show_clicks"></label>
+  <label><span>Highlight the cursor (yellow halo)</span><input type="checkbox" data-k="highlight_cursor"></label>
+  <label><span>Frame rate</span><select data-k="video_fps" data-num><option value="0">As recorded</option><option value="60">60 fps</option><option value="30">30 fps</option><option value="24">24 fps</option><option value="15">15 fps</option></select></label>
+  <label><span>Quality / file size</span><select data-k="video_quality"><option value="original">Original (fastest save)</option><option value="high">High</option><option value="medium">Medium (smaller)</option><option value="small">Small (for sharing)</option></select></label>
+  <label><span>Which microphone <small class="muted">(recordings and dictation)</small></span><select id="mics" data-k="mic_device"><option value="">macOS default input</option></select><button id="testMic" type="button">Test</button></label>
+  <label><span>Mic boost <small class="muted">(for a quiet microphone)</small></span><input id="gain" type="range" min="0" max="24" step="1" data-k="mic_gain_db" data-num><b id="gainVal" style="width:48px;text-align:right"></b></label>
+  <div class="line"><span id="micMsg" class="muted" style="font-size:12px">Press Test and speak for 2 seconds.</span><span id="meter"><i></i></span></div>
+</div>
+
+<h2>Webcam bubble</h2>
+<div class="box">
+  <label><span>Show webcam bubble</span><input type="checkbox" data-k="camera"></label>
+  <label><span>Blur my background</span><input type="checkbox" data-k="camera_blur"></label>
+  <label><span>Shape</span><select data-k="camera_shape"><option value="circle">Circle</option><option value="rounded">Rounded square</option></select></label>
+  <label><span>Size</span><select data-k="camera_size" data-num><option value="140">Small</option><option value="220">Medium</option><option value="320">Large</option></select></label>
+  <label><span>Camera</span><select id="cams" data-k="camera_device"><option value="">Default camera</option></select><button id="loadCams" title="Asks for camera access to read device names">List cameras</button></label>
+</div>
+
+<h2>Dictation</h2>
+<div class="box">
+  <div class="line muted" style="font-size:12px"><span>Hold the shortcut and talk, then let go; or tap it once to start and again to stop. The text is pasted where you were typing (Caprec asks for Accessibility once to do that).</span></div>
+  <label><span>After transcribing</span><select data-k="dictation_mode"><option value="clean">Clean up (punctuation, no “um”)</option><option value="raw">Paste the exact words</option><option value="custom">Clean up + my instructions</option></select></label>
+  <label id="promptRow"><span>My instructions</span><textarea data-k="dictation_prompt" rows="2" class="wide" placeholder="e.g. Use British spelling. Write numbers as digits."></textarea></label>
+  <label><span>Save Listen conversations <small class="muted">(text files in the Conversations folder, inside your captures folder)</small></span><input type="checkbox" data-k="listen_save"></label>
+  <label><span>Paste into the app I was typing in (off: only copy)</span><input type="checkbox" data-k="dictation_paste"></label>
+</div>
+
+<h2>AI</h2>
+<div class="box" id="ai">
+  <div class="line" id="planOut"><span>Use your ChatGPT plan <small class="muted">for the Assistant, Ask AI, Live control and dictation clean-up, with usage included in your plan. Speech to text and read aloud still need an API key or Whisper.</small></span>
+    <button id="planOther" type="button">Use another account</button>
+    <button id="planSignIn" type="button" class="chatgpt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>Continue with ChatGPT</button>
+    <button id="planDrop" type="button" hidden>Sign out</button>
+    <button id="planCancel" type="button" hidden>Cancel</button></div>
+  <label id="planUse"><span>Use my ChatGPT plan <small class="muted" id="planEmail"></small></span><input type="checkbox" data-k="chatgpt_plan"></label>
+  <label class="plan-on"><span>Plan model <small class="muted">(Assistant, Ask AI, clean-up)</small></span><select data-k="chatgpt_model"></select></label>
+  <label class="plan-on"><span>Plan model for Live control</span><select data-k="chatgpt_live_model"></select></label>
+  <div class="line plan-on"><span class="muted" style="font-size:12px">Requests count toward your ChatGPT usage.</span><button id="planUsage" type="button">Manage usage</button><button id="planSignOut" type="button">Sign out</button></div>
+  <div class="line muted" id="planMsg" role="status" style="font-size:12px" hidden></div>
+  <div class="line muted" style="font-size:12px"><span>Or use an API key: one provider runs the Assistant, Live control, dictation clean-up, speech to text and read aloud. The key stays on this Mac and is sent only to this provider.</span></div>
+  <label><span>Provider</span><select id="aiProvider"><option value="openai">OpenAI</option><option value="custom">Other server (OpenAI-compatible)</option></select></label>
+  <label id="aiUrlRow"><span>Base URL</span><input class="wide" data-k="ai_url" placeholder="https://server.example/v1" spellcheck="false"></label>
+  <label><span>API key</span><input class="wide" id="aiKey" type="password" autocomplete="off"></label>
+  <label><span>Speech to text on this Mac <small class="muted">(Whisper, offline and free: get a model under Transcription)</small></span><input type="checkbox" data-k="speech_on_mac"></label>
+  <div class="line muted" id="liveNote" style="font-size:12px"><span>Live control needs OpenAI's Responses API; another server may not run it.</span></div>
+  <div class="line"><span><button id="testAsk" type="button">Test the Assistant</button> <small id="askMsg" class="muted"></small></span><span><button id="testTts" type="button">Test read aloud</button> <small id="ttsMsg" class="muted"></small></span></div>
+  <div class="line muted" style="font-size:12px"><span>Live control and typed Assistant requests: Live also listens to your microphone while it runs and sends what you say to speech to text. For each step Caprec sends a screenshot of the active display and the names of the front app’s controls (buttons, fields, list rows, including any text they show) to the provider, then clicks, types and opens things when you allow Accessibility. Screenshots are not saved or kept.</span></div>
+  <label><span>Live remembers notes and recent requests <small class="muted">Kept on this Mac and sent to the provider with each request. Notes never allow an action by themselves.</small></span><input type="checkbox" data-k="live_memory"></label>
+  <div class="line"><span><button id="clearLiveMemory" type="button">Clear Live memory</button> <small id="liveMemoryMsg" class="muted"></small></span></div>
+</div>
+<details class="box" id="models" style="margin-top:8px">
+  <summary>Advanced: models, and a different server for one job</summary>
+  <label><span>Main model <small class="muted">(Assistant, Ask AI, clean-up)</small></span><input data-k="ai_model" list="chatModels" spellcheck="false"></label>
+  <label><span>Live control model</span><input data-k="ai_live_model" list="liveModels" spellcheck="false"></label>
+  <label><span>Speech-to-text model</span><input data-k="ai_stt_model" list="sttModels" spellcheck="false"></label>
+  <label><span>Read-aloud model</span><input data-k="ai_tts_model" list="ttsModels" spellcheck="false"></label>
+  <label><span>Voice</span><input data-k="tts_voice" placeholder="Provider default (OpenAI: alloy, nova, …)" spellcheck="false"></label>
+  <div class="line"><label for="modelRole">Different server for</label><select id="modelRole">
+    <option value="ask">Assistant &amp; Ask AI</option><option value="stt">Listen &amp; Dictation</option>
+    <option value="llm">Dictation clean-up</option><option value="tts">Read aloud</option>
+    <option value="live">Live control</option>
+  </select></div>
+  <datalist id="chatModels"><option value="gpt-5.4-mini"><option value="gpt-5.5"><option value="gpt-6.3-astra"></datalist>
+  <datalist id="liveModels"><option value="gpt-6.3-astra"><option value="gpt-6.2-astra"><option value="gpt-5.5"></datalist>
+  <datalist id="sttModels"><option value="gpt-4o-mini-transcribe"><option value="gpt-4o-transcribe"><option value="whisper-1"></datalist>
+  <datalist id="ttsModels"><option value="gpt-4o-mini-tts"><option value="tts-1"><option value="tts-1-hd"></datalist>
+</details>
+
+<h2>Transcription (offline)</h2>
+<div class="box">
+  <div class="line muted" style="font-size:12px"><span>Whisper turns speech into text on this computer, nothing uploaded: <b>Transcribe</b> in the gallery writes down a recording (microphone and system audio, as recorded) next to it as .txt and .srt subtitles, and dictation, Listen and Live use it when “Speech to text on this Mac” is on under AI. Download a model once; Caprec checks it against the official whisper.cpp file before keeping it. Without a model, Transcribe uses the AI provider.</span></div>
+  <div id="whisperModels"></div>
+  <label><span>Language <small class="muted">(auto, or a code such as en, fr)</small></span><input data-k="whisper_language" placeholder="auto" spellcheck="false"></label>
+  <div class="line"><button id="testWhisper" type="button">Test</button><span id="whisperMsg" class="muted"></span></div>
+  <details id="whisperAdvanced"><summary>Advanced</summary>
+    <label><span>My own model file <small class="muted">(a ggml .bin)</small></span><input class="wide" data-k="whisper_model" placeholder="~/models/ggml-base.en.bin" spellcheck="false"></label>
+    <label><span>whisper-cli <small class="muted">(empty: the one in Caprec)</small></span><input class="wide" data-k="whisper_bin" placeholder="/opt/homebrew/bin/whisper-cli" spellcheck="false"></label>
+  </details>
+</div>
+
+<h2>Sharing</h2>
+<details class="box">
+  <summary>Advanced: share links through your own storage bucket</summary>
+  <div class="line muted" style="font-size:12px"><span>Share links upload to your own S3-compatible bucket (Cloudflare R2 free tier, AWS S3, MinIO…) that is served publicly, for example through an R2 custom domain. Use a key that can only write to that bucket. HTTPS is required except for localhost because HTTP exposes credentials to the network.</span></div>
+  <label><span>Endpoint URL</span><input class="wide" data-k="share_endpoint" placeholder="https://<account>.r2.cloudflarestorage.com" spellcheck="false"></label>
+  <label><span>Bucket</span><input class="wide" data-k="share_bucket" placeholder="caprec" spellcheck="false"></label>
+  <label><span>Region</span><input class="wide" data-k="share_region" placeholder="auto" spellcheck="false"></label>
+  <label><span>Access key ID</span><input class="wide" data-k="share_key_id" spellcheck="false" autocomplete="off"></label>
+  <label><span>Secret access key <small class="muted">(kept private on this Mac)</small></span><input class="wide" id="secret" type="password" autocomplete="off"></label>
+  <label><span>Public URL of the bucket</span><input class="wide" data-k="share_public_url" placeholder="https://share.example.com" spellcheck="false"></label>
+  <div class="line"><span id="shareMsg" class="muted" style="font-size:12px"></span><button id="testShare">Test</button></div>
+</details>
+
+<h2>Keyboard shortcuts</h2>
+<div class="box">
+  <label><span>Screenshot (region or window)</span><input class="key" data-k="hotkey_screenshot" readonly></label>
+  <label><span>Screenshot full screen</span><input class="key" data-k="hotkey_fullscreen_shot" readonly></label>
+  <label><span>Capture text (copy the words in a region)</span><input class="key" data-k="hotkey_text" readonly></label>
+  <label><span>Ask AI about a region</span><input class="key" data-k="hotkey_ask" readonly></label>
+  <label><span>Show / hide Assistant</span><input class="key" data-k="hotkey_assistant" readonly></label>
+  <label><span>Ask Assistant about the current screen</span><input class="key" data-k="hotkey_assistant_ask" readonly></label>
+  <label><span>Move Assistant up</span><input class="key" data-k="hotkey_assistant_up" readonly></label>
+  <label><span>Move Assistant down</span><input class="key" data-k="hotkey_assistant_down" readonly></label>
+  <label><span>Move Assistant left</span><input class="key" data-k="hotkey_assistant_left" readonly></label>
+  <label><span>Move Assistant right</span><input class="key" data-k="hotkey_assistant_right" readonly></label>
+  <label><span>Start / stop recording</span><input class="key" data-k="hotkey_record" readonly></label>
+  <label><span>Pause / resume recording</span><input class="key" data-k="hotkey_pause" readonly></label>
+  <label><span>Open gallery</span><input class="key" data-k="hotkey_gallery" readonly></label>
+  <label><span>Dictate</span><input class="key" data-k="hotkey_dictate" readonly></label>
+  <label><span>Read selection aloud</span><input class="key" data-k="hotkey_speak" readonly></label>
+  <div class="line muted" style="font-size:12px"><span>Click a field, then press the new keys. Backspace clears it.</span></div>
+</div>
+
+<footer><span id="saved" class="muted grow"></span><button id="close">Close</button><button id="save" class="primary">Save</button></footer>
+<script src="common.js"></script>
+<script>
+  let s;
+  async function load() {
+    s = await invoke('get_settings');
+    $('#dir').textContent = s.save_dir;
+    for (const k of ['chatgpt_model', 'chatgpt_live_model']) planOptions(k, planModels, s[k]);
+    $$('[data-k]').forEach(el => {
+      const v = s[el.dataset.k];
+      if (el.type === 'checkbox') el.checked = v; else el.value = v;
+    });
+    for (const role of Object.keys(modelPresets)) loadModel(role);
+    $('#aiProvider').value = normalizeUrl(s.ai_url) === OPENAI ? 'openai' : 'custom';
+    const mics = await invoke('list_mics');
+    const sel = $('#mics');
+    sel.replaceChildren(new Option(platformText('macOS default input'), ''), ...mics.map(m => new Option(m.name, m.uid)));
+    if (s.mic_device && !mics.some(m => m.uid === s.mic_device)) sel.append(new Option('Saved microphone (not connected)', s.mic_device));
+    sel.value = s.mic_device;
+    const st = await invoke('share_status');
+    $('#secret').value = ''; $('#secret').placeholder = st.has_secret ? 'saved — type to replace' : '';
+    $('#aiKey').value = '';
+    $('#aiKey').dataset.saved = String(st.has_ai_key);
+    renderAi();
+    await renderPlan();
+    for (const [id, has] of [['sttKey', st.has_stt_key], ['llmKey', st.has_llm_key], ['ttsKey', st.has_tts_key], ['askKey', st.has_ask_key], ['liveKey', st.has_live_key]]) {
+      const input = $('#' + id);
+      input.value = '';
+      input.dataset.saved = String(has);
+      keyHint(id.replace('Key', ''));
+    }
+    showPrompt(); showGain();
+    if (s.camera_device && !$(`#cams option[value="${CSS.escape(s.camera_device)}"]`)) {
+      $('#cams').append(new Option('Saved camera', s.camera_device)); $('#cams').value = s.camera_device;
+    }
+  }
+
+  function collect() {
+    const out = { ...s };
+    $$('[data-k]').forEach(el => {
+      out[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.dataset.num !== undefined ? +el.value : el.value;
+    });
+    return out;
+  }
+
+  $('#choose').onclick = async () => {
+    const d = await invoke('choose_folder');
+    if (d) { s.save_dir = d; $('#dir').textContent = d; }
+  };
+
+  $('#loadCams').onclick = async () => {
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: true });
+      st.getTracks().forEach(t => t.stop());
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+      const sel = $('#cams'), keep = sel.value;
+      sel.replaceChildren(new Option('Default camera', ''), ...cams.map(c => new Option(c.label || 'Camera', c.deviceId)));
+      sel.value = keep;
+    } catch (e) { toast('Camera unavailable: ' + e.message, 4000); }
+  };
+
+  // Shortcut recorder: turn a key press into "Alt+Shift+S" style text.
+  const MOD = [['ctrlKey', 'Control'], ['altKey', 'Alt'], ['shiftKey', 'Shift'], ['metaKey', 'Super']];
+  $$('input.key').forEach(el => el.addEventListener('keydown', e => {
+    e.preventDefault();
+    if (e.key === 'Backspace' || e.key === 'Delete') { el.value = ''; return; }
+    if (e.key === 'Escape') { el.blur(); return; }
+    const code = e.code;
+    if (/^(Shift|Control|Alt|Meta)/.test(code)) return;
+    const mods = MOD.filter(([k]) => e[k]).map(([, n]) => n);
+    if (!mods.length) { toast(IS_MAC ? 'Use at least one modifier (⌃ ⌥ ⇧ ⌘)' : 'Use at least one modifier (Ctrl, Alt, Shift, Super)'); return; }
+    const key = code.replace(/^Key/, '').replace(/^Digit/, '');
+    el.value = [...mods, key].join('+');
+  }));
+
+  function showGain() { $('#gainVal').textContent = +$('#gain').value ? `+${$('#gain').value} dB` : 'off'; }
+  $('#gain').oninput = showGain;
+  function showPrompt() { $('#promptRow').style.display = $('[data-k=dictation_mode]').value === 'custom' ? '' : 'none'; }
+  const chatPresets = [
+    ['OpenAI', 'https://api.openai.com/v1', ['gpt-4.1-mini', 'gpt-4.1']],
+    ['Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', ['gemini-2.5-flash', 'gemini-2.5-pro']],
+    ['OpenRouter', 'https://openrouter.ai/api/v1', ['openai/gpt-4.1-mini', 'google/gemini-2.5-flash']],
+  ];
+  const livePresets = [['OpenAI', 'https://api.openai.com/v1', ['gpt-6.3-astra', 'gpt-5.5']]];
+  const modelPresets = {
+    ask: chatPresets,
+    live: livePresets,
+    llm: [...chatPresets, ['Z.ai Coding Plan', 'https://api.z.ai/api/coding/paas/v4', ['glm-5.3-flash']]],
+    stt: [
+      ['OpenAI', 'https://api.openai.com/v1', ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'], 'openai'],
+      ['Deepgram', 'https://api.deepgram.com/v1/listen', ['nova-3&language=multi', 'nova-3'], 'deepgram'],
+      ['Google Gemini', 'https://generativelanguage.googleapis.com/v1beta', ['gemini-2.5-flash'], 'google'],
+      ['Groq', 'https://api.groq.com/openai/v1', ['whisper-large-v3-turbo', 'whisper-large-v3'], 'groq'],
+    ],
+    tts: [['OpenAI', 'https://api.openai.com/v1', ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd']]],
+  };
+  const SAME = 'Same as the AI provider';
+  const defaultRoutes = { ask: SAME, stt: SAME, llm: SAME, tts: SAME, live: SAME };
+  const OPENAI = 'https://api.openai.com/v1';
+  const aiChanged = () => normalizeUrl($('[data-k=ai_url]').value) !== normalizeUrl(s?.ai_url || '');
+  function renderAi() {
+    const custom = $('#aiProvider').value === 'custom';
+    $('#aiUrlRow').hidden = !custom;
+    $('#liveNote').hidden = !custom;
+    const key = $('#aiKey');
+    key.placeholder = aiChanged() ? 'Key for the new server' : key.dataset.saved === 'true' ? 'Saved · type to replace' : 'Paste your API key (sk-…)';
+  }
+  $('#aiProvider').onchange = () => {
+    const url = $('[data-k=ai_url]');
+    if ($('#aiProvider').value === 'openai') url.value = OPENAI;
+    else if (normalizeUrl(url.value) === OPENAI) url.value = '';
+    $('#aiKey').value = '';
+    renderAi();
+  };
+  $('[data-k=ai_url]').oninput = () => { $('#aiKey').value = ''; renderAi(); };
+  const field = (role, name) => $(`[data-k=${role}_${name}]`);
+  const panel = role => $(`#model-${role}`);
+  const select = (role, name) => panel(role).querySelector(`[data-select=${name}]`);
+  const normalizeUrl = url => url.trim().replace(/\/+$/, '');
+  const keyChanged = role => normalizeUrl(field(role, 'url').value) !== normalizeUrl(s?.[role + '_url'] || '');
+  function keyHint(role) {
+    const input = $(`#${role}Key`);
+    input.placeholder = keyChanged(role) ? 'Key for the new endpoint' :
+      input.dataset.saved === 'true' ? 'Saved · type to replace' : 'Paste API key';
+  }
+
+  function renderModel(role) {
+    const provider = select(role, 'provider').value;
+    const preset = modelPresets[role][Number(provider)];
+    const choice = select(role, 'model');
+    const value = field(role, 'model').value;
+    choice.replaceChildren(...(preset?.[2] || []).map(model => new Option(model, model)), new Option('Enter model ID…', ''));
+    choice.value = preset?.[2].includes(value) ? value : '';
+    field(role, 'url').closest('label').hidden = provider !== 'custom';
+    choice.closest('label').hidden = !preset;
+    field(role, 'model').closest('label').hidden = provider === 'default' || Boolean(preset && choice.value);
+    $(`#${role}Key`).closest('label').hidden = provider === 'default';
+    for (const row of panel(role).querySelectorAll('[data-advanced]')) row.hidden = provider === 'default' || (row.dataset.advanced === 'custom' && provider !== 'custom');
+    keyHint(role);
+  }
+
+  function loadModel(role) {
+    const url = normalizeUrl(field(role, 'url').value);
+    const index = modelPresets[role].findIndex(([, endpoint]) => endpoint === url);
+    select(role, 'provider').value = !url ? 'default' : index < 0 ? 'custom' : String(index);
+    renderModel(role);
+  }
+
+  for (const [role, presets] of Object.entries(modelPresets)) {
+    const section = document.createElement('section');
+    section.className = 'model-fields';
+    section.id = 'model-' + role;
+    section.hidden = role !== 'ask';
+    section.innerHTML = `
+      <label><span>Provider</span><select data-select="provider"></select></label>
+      <label><span>Base URL</span><input data-k="${role}_url" spellcheck="false" placeholder="https://server.example/v1"></label>
+      <label><span>Model</span><select data-select="model"></select></label>
+      <label><span>Model ID</span><input data-k="${role}_model" spellcheck="false"></label>
+      <label><span>API key</span><input id="${role}Key" type="password" autocomplete="off"></label>
+      ${role === 'stt' ? '<input data-k="stt_provider" type="hidden">' : ''}
+      ${role === 'ask' || role === 'llm' ? `<label data-advanced="custom"><span>Extra request fields</span><input data-k="${role}_extra" placeholder="Optional JSON"></label>` : ''}
+`;
+    $('#models').append(section);
+    const provider = select(role, 'provider');
+    provider.append(new Option(defaultRoutes[role], 'default'),
+      ...presets.map(([name], index) => new Option(name, String(index))),
+      new Option('Custom server', 'custom'));
+    provider.onchange = () => {
+      const preset = presets[Number(provider.value)];
+      const before = field(role, 'url').value;
+      field(role, 'url').value = preset?.[1] ?? (provider.value === 'default' ? '' : s[role + '_url']);
+      field(role, 'model').value = preset?.[2][0] ?? (provider.value === 'default' ? '' : s[role + '_model']);
+      if (field(role, 'extra')) field(role, 'extra').value =
+        normalizeUrl(field(role, 'url').value) === normalizeUrl(s[role + '_url']) ? s[role + '_extra'] : '';
+      if (role === 'stt') field(role, 'provider').value = preset?.[3] ??
+        (provider.value === 'custom' ? s.stt_provider : '');
+      if (role === 'tts' && before !== field(role, 'url').value) field(role, 'voice').value = '';
+      if (before !== field(role, 'url').value) $(`#${role}Key`).value = '';
+      renderModel(role);
+    };
+    select(role, 'model').onchange = event => {
+      field(role, 'model').value = event.target.value;
+      renderModel(role);
+      if (!event.target.value) field(role, 'model').focus();
+    };
+    field(role, 'url').oninput = () => {
+      $(`#${role}Key`).value = '';
+      keyHint(role);
+    };
+  }
+  $('#modelRole').onchange = event => {
+    for (const role of Object.keys(modelPresets)) panel(role).hidden = role !== event.target.value;
+  };
+  $('[data-k=dictation_mode]').onchange = showPrompt;
+
+  async function save() {
+    const settings = collect();
+    const keys = Object.keys(modelPresets).map(which => ({
+      which, key: $(`#${which}Key`).value.trim(), changed: keyChanged(which),
+    }));
+    for (const { which, changed } of keys) {
+      if (changed) await invoke('set_speech_key', { which, key: '' });
+    }
+    // A key is never sent to a server it was not given for: a new provider URL drops the old key.
+    const aiKey = $('#aiKey').value.trim();
+    if (aiChanged()) await invoke('set_speech_key', { which: 'ai', key: '' });
+    if ($('#secret').value) await invoke('set_share_secret', { secret: $('#secret').value });
+    await invoke('set_settings', { settings });
+    for (const { which, key } of keys) {
+      if (key && settings[which + '_url'].trim()) await invoke('set_speech_key', { which, key });
+    }
+    if (aiKey && settings.ai_url.trim()) await invoke('set_speech_key', { which: 'ai', key: aiKey });
+  }
+
+  // Peak level → meter: -60 dB (silence) is empty, -6 dB is full.
+  $('#testMic').onclick = async () => {
+    $('#micMsg').textContent = 'Listening… speak now'; $('#meter i').style.width = '0';
+    try {
+      const db = await invoke('test_mic', { uid: $('#mics').value, gainDb: +$('#gain').value });
+      $('#meter i').style.width = Math.max(0, Math.min(100, (db + 60) / 54 * 100)) + '%';
+      $('#micMsg').textContent = db < -40 ? `Very quiet (${db.toFixed(0)} dB): is this the mic you speak into?` : `Good: peak ${db.toFixed(0)} dB`;
+    } catch (e) { $('#micMsg').textContent = String(e); }
+  };
+
+  $('#testTts').onclick = async () => {
+    $('#ttsMsg').textContent = 'Saving and speaking…';
+    try { await save(); $('#ttsMsg').textContent = await invoke('test_tts'); await load(); }
+    catch (e) { $('#ttsMsg').textContent = String(e); }
+  };
+
+
+  $('#testWhisper').onclick = async () => {
+    $('#whisperMsg').textContent = 'Saving and loading the model…';
+    try { await save(); $('#whisperMsg').textContent = await invoke('test_whisper'); await load(); }
+    catch (e) { $('#whisperMsg').textContent = String(e); }
+  };
+
+  // Whisper models: Download (with progress and Cancel), Use (sets the model file), Delete.
+  let whisperList = [], whisperBusy = null;
+  const sizeText = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+  const modelField = () => $('[data-k=whisper_model]');
+  async function loadWhisper() {
+    try { whisperList = await invoke('whisper_models'); } catch (e) { $('#whisperMsg').textContent = String(e); }
+    renderWhisper();
+  }
+  function renderWhisper() {
+    const current = modelField().value.trim();
+    $('#whisperModels').replaceChildren(...whisperList.map(({ model: m, path }) => {
+      const row = document.createElement('div');
+      const text = document.createElement('span'), name = document.createElement('b'), info = document.createElement('small');
+      name.textContent = m.name;
+      info.className = 'muted';
+      info.textContent = ` ${sizeText(m.size)} · ${m.hint}`;
+      text.append(name, info);
+      row.append(text);
+      const button = (label, onclick, disabled = false) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = label; b.onclick = onclick; b.disabled = disabled;
+        row.append(b);
+      };
+      if (whisperBusy === m.id) {
+        const bar = document.createElement('progress');
+        bar.id = 'whisperBar'; bar.max = 1; bar.value = 0;
+        row.append(bar);
+        button('Cancel', () => invoke('whisper_cancel'));
+      } else if (!path) {
+        button('Download', () => downloadWhisper(m), Boolean(whisperBusy));
+      } else {
+        if (path === current) { const t = document.createElement('small'); t.className = 'muted'; t.textContent = $('[data-k=speech_on_mac]').checked ? 'In use' : 'Used by Transcribe'; row.append(t); }
+        else button('Use', () => useWhisper(m, path));
+        button('Delete', () => deleteWhisper(m, path), Boolean(whisperBusy));
+      }
+      return row;
+    }));
+  }
+  async function useWhisper(m, path) {
+    modelField().value = path;
+    try { await save(); await load(); renderWhisper(); $('#whisperMsg').textContent = `Using ${m.name}`; }
+    catch (e) { $('#whisperMsg').textContent = String(e); }
+  }
+  async function downloadWhisper(m) {
+    whisperBusy = m.id;
+    renderWhisper();
+    $('#whisperMsg').textContent = `Downloading ${m.name}…`;
+    try {
+      const path = await invoke('whisper_download', { id: m.id });
+      whisperBusy = null;
+      $('#whisperMsg').textContent = `${m.name} downloaded and checked`;
+      if (!modelField().value.trim()) await useWhisper(m, path);
+    } catch (e) { $('#whisperMsg').textContent = String(e); }
+    whisperBusy = null;
+    await loadWhisper();
+  }
+  async function deleteWhisper(m, path) {
+    try {
+      await invoke('whisper_delete', { id: m.id });
+      if (modelField().value.trim() === path) { modelField().value = ''; await save(); await load(); }
+      $('#whisperMsg').textContent = `${m.name} deleted`;
+    } catch (e) { $('#whisperMsg').textContent = String(e); }
+    await loadWhisper();
+  }
+  listen('whisper-progress', ({ payload: p }) => {
+    const bar = $('#whisperBar');
+    if (!bar || p.id !== whisperBusy) return;
+    bar.value = p.total ? p.done / p.total : 0;
+    $('#whisperMsg').textContent = `Downloading… ${sizeText(p.done)} of ${sizeText(p.total)}`;
+  });
+  modelField().addEventListener('input', renderWhisper);
+  $('[data-k=speech_on_mac]').addEventListener('change', renderWhisper);
+
+  async function liveMemoryInfo() {
+    const m = await invoke('live_memory_info');
+    $('#liveMemoryMsg').textContent = m.notes || m.requests ? ` ${m.notes} note(s), ${m.requests} recent request(s) saved` : ' Nothing saved';
+    $('#clearLiveMemory').disabled = !(m.notes || m.requests);
+  }
+  $('#clearLiveMemory').onclick = async () => {
+    try { await invoke('live_memory_clear'); await liveMemoryInfo(); } catch (e) { $('#liveMemoryMsg').textContent = String(e); }
+  };
+  liveMemoryInfo();
+
+  // ChatGPT plan: the app does the sign-in in the browser; this page never sees a token.
+  let planModels = [];
+  let planBusy = false;
+  const WAITING = 'Continue in your browser…';
+  function planOptions(k, models, value) {
+    const all = models.some(m => m.slug === value) ? models : [{ slug: value, name: value || 'Default' }, ...models];
+    const select = $(`[data-k=${k}]`);
+    select.replaceChildren(...all.map(m => new Option(m.name, m.slug)));
+    select.value = value;
+  }
+  function planSay(text) { $('#planMsg').textContent = text; $('#planMsg').hidden = !text; }
+  // Take over only the plan's settings, so what is typed elsewhere on the page survives a sign-in.
+  const PLAN_KEYS = ['chatgpt_plan', 'chatgpt_model', 'chatgpt_live_model'];
+  const withoutPlan = settings => JSON.stringify(Object.entries(settings).filter(([k]) => !PLAN_KEYS.includes(k)).sort());
+  async function syncPlan(now) {
+    for (const k of PLAN_KEYS) s[k] = now[k];
+    $('[data-k=chatgpt_plan]').checked = s.chatgpt_plan;
+    for (const k of PLAN_KEYS.slice(1)) planOptions(k, planModels, s[k]);
+    await renderPlan();
+  }
+  async function renderPlan() {
+    const { signed_in, known, email, signing_in } = await invoke('chatgpt_status');
+    planBusy = signing_in;
+    if (planBusy) planSay(WAITING);
+    $('#planOut').hidden = signed_in;
+    $('#planOther').hidden = !known || planBusy;
+    $('#planSignIn').hidden = planBusy;
+    $('#planCancel').hidden = !planBusy;
+    $('#planUse').hidden = !signed_in;
+    $$('.plan-on').forEach(el => { el.hidden = !signed_in; });
+    $('#planEmail').textContent = email;
+    if (!signed_in && s.chatgpt_plan && !planBusy && $('#planMsg').hidden) planSay('Your ChatGPT sign-in has ended. Sign in again, or sign out to use your API key.');
+    $('#planDrop').hidden = signed_in || !s.chatgpt_plan || planBusy;
+    if (signed_in && !planModels.length) {
+      invoke('chatgpt_models').then(models => {
+        planModels = models;
+        for (const k of ['chatgpt_model', 'chatgpt_live_model']) planOptions(k, models, $(`[data-k=${k}]`).value);
+      }).catch(e => planSay(String(e)));
+    }
+  }
+  async function planSignIn(other) {
+    planModels = [];
+    planSay(WAITING);
+    let said;
+    try {
+      const done = invoke('chatgpt_sign_in', { other });
+      $('#planSignIn').hidden = $('#planOther').hidden = $('#planDrop').hidden = true;
+      $('#planCancel').hidden = false;
+      await done;
+      said = 'You’re using your ChatGPT plan. Manage how much Caprec may use in your ChatGPT settings.';
+    } catch (e) { said = String(e); }
+    planSay(said);
+    await syncPlan(await invoke('get_settings'));
+  }
+  async function planSignOut() {
+    try {
+      const told = await invoke('chatgpt_sign_out');
+      planModels = [];
+      planSay(told ? 'Signed out. Caprec uses your API key again, if you saved one.' : 'Signed out here, but ChatGPT could not be told. Disconnect Caprec in your ChatGPT settings.');
+      await syncPlan(await invoke('get_settings'));
+    } catch (e) { planSay(String(e)); }
+  }
+  $('#planSignIn').onclick = () => planSignIn(false);
+  $('#planOther').onclick = () => planSignIn(true);
+  $('#planCancel').onclick = async () => {
+    await invoke('chatgpt_cancel');
+    // The page that started the sign-in hears back by itself; one opened since does not.
+    setTimeout(() => { if ($('#planMsg').textContent === WAITING) planSay(''); renderPlan(); }, 500);
+  };
+  $('#planSignOut').onclick = $('#planDrop').onclick = planSignOut;
+  $('#planUsage').onclick = () => invoke('open_link', { url: 'https://chatgpt.com/settings/usage' });
+
+  // Draws a word, asks the model to read it back: checks the server, the key and that the model sees images.
+  $('#testAsk').onclick = async () => {
+    $('#askMsg').textContent = 'Saving and asking…';
+    try {
+      await save();
+      const c = document.createElement('canvas'); c.width = 360; c.height = 120;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 360, 120);
+      g.fillStyle = '#000'; g.font = 'bold 64px sans-serif'; g.textBaseline = 'middle'; g.fillText('PELICAN', 30, 62);
+      const a = await invoke('ask_ai', { image: c.toDataURL('image/png'), turns: [{ role: 'user', content: 'What word is written in this image? Answer with the word only.' }] });
+      $('#askMsg').textContent = /pelican/i.test(a) ? 'Works: the model read the test image' : `The server answered, but not with the word in the image (does the model read images?): ${a.slice(0, 80)}`;
+      await load();
+    } catch (e) { $('#askMsg').textContent = String(e); }
+  };
+
+  $('#testShare').onclick = async () => {
+    $('#shareMsg').textContent = 'Saving and testing…';
+    try { await save(); $('#shareMsg').textContent = await invoke('test_share'); await load(); }
+    catch (e) { $('#shareMsg').textContent = String(e); }
+  };
+
+  $('#save').onclick = async () => {
+    try { await save(); await load(); }
+    catch (error) { $('#saved').textContent = String(error); return; }
+    $('#saved').textContent = 'Saved ✓';
+    setTimeout(() => $('#saved').textContent = '', 2000);
+  };
+  $('#close').onclick = closeWindow;
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !e.target.classList.contains('key')) closeWindow(); });
+  listen('settings-changed', async () => {
+    const now = await invoke('get_settings');
+    if (s && withoutPlan(now) === withoutPlan(s)) await syncPlan(now); else await load();
+  });
+  listen('launcher-position-changed', ({ payload: [side, y] }) => {
+    if (!s) return;
+    const edge = $('[data-k=launcher_side]');
+    if (edge.value === s.launcher_side) edge.value = side;
+    s.launcher_side = side;
+    s.launcher_y = y;
+  });
+  load().then(loadWhisper);
+</script>
+</body></html>

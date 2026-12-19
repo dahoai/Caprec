@@ -1,0 +1,445 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Annotate</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; }
+  #colors { gap: 6px; }
+  .swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+  .swatch.on { border-color: var(--text); }
+  #stage { flex: 1; overflow: auto; display: grid; place-items: center; padding: 18px; background: repeating-conic-gradient(#8881 0 25%, transparent 0 50%) 0 0/16px 16px; }
+  #wrap { position: relative; box-shadow: 0 4px 20px #0004; }
+  canvas { display: block; max-width: calc(100vw - 36px); max-height: calc(100vh - 90px); cursor: crosshair; }
+  #text { position: absolute; display: none; background: transparent; border: 1px dashed currentColor; outline: none; font-weight: 600; padding: 0 2px; min-width: 40px; }
+  #note { position: absolute; display: none; width: 260px; min-height: 90px; padding: 10px 12px; border: 0; outline: 2px dashed #b38f00; resize: none;
+          background: #ffe066; color: #222; font: 500 15px -apple-system, sans-serif; box-shadow: 0 3px 10px #0004; }
+  #printImg { display: none; }
+  @media print {
+    #bar, #stage { display: none !important; }
+    #printImg { display: block; max-width: 100%; max-height: 100vh; margin: 0 auto; }
+  }
+  #privacy { display: none; align-items: center; gap: 8px; padding: 7px 12px; background: #fff4d6; color: #5c4400; border-bottom: 1px solid #e8cf8a; font-size: 13px; }
+  #privacy.show { display: flex; } #privacy span { flex: 1; }
+  @media (prefers-color-scheme: dark) { #privacy { background: #3d3214; color: #ffe08a; border-color: #6b5520; } }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #main > #stage { flex: 1; }
+  body.asking canvas { max-width: calc(100vw - 416px); }
+  #ask { width: 380px; flex: none; display: none; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); min-height: 0; }
+  body.asking #ask { display: flex; }
+  #ask header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  #ask header small { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #askLog { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; user-select: text; -webkit-user-select: text; }
+  .msg { padding: 8px 10px; border-radius: 10px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--sel); max-width: 90%; }
+  .msg.assistant { background: var(--bg); border: 1px solid var(--line); }
+  .msg.assistant button { display: block; margin-top: 6px; font-size: 11px; padding: 2px 8px; }
+  .msg.error { color: var(--accent); font-size: 12px; }
+  #askChips { display: flex; flex-wrap: wrap; gap: 6px; }
+  #askChips button { font-size: 12px; padding: 3px 9px; border-radius: 12px; }
+  #askForm { padding: 10px 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  #askQ { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; resize: none; }
+  #askForm small { font-size: 11px; }
+</style></head>
+<body>
+<div id="bar" class="toolbar">
+  <button class="tool" data-tool="arrow" title="Arrow (A)">↗</button>
+  <button class="tool" data-tool="rect" title="Rectangle (R)">▭</button>
+  <button class="tool" data-tool="ellipse" title="Ellipse (E)">◯</button>
+  <button class="tool" data-tool="line" title="Line (L)">╱</button>
+  <button class="tool" data-tool="pen" title="Pen (P)">✎</button>
+  <button class="tool" data-tool="marker" title="Highlighter (H)">▌</button>
+  <button class="tool" data-tool="text" title="Text (T)">T</button>
+  <button class="tool" data-tool="step" title="Numbered step (N)">①</button>
+  <button class="tool" data-tool="note" title="Sticky note (S)">✍︎</button>
+  <button class="tool" data-tool="blur" title="Blur / pixelate (B)">▦</button>
+  <button class="tool" data-tool="crop" title="Crop (C)">⛶</button>
+  <span class="sep"></span>
+  <span id="colors" class="row"></span>
+  <select id="width" title="Thickness">
+    <option value="2">Thin</option><option value="4" selected>Medium</option><option value="8">Thick</option>
+  </select>
+  <span class="sep"></span>
+  <button id="undo" class="icon" title="Undo (⌘Z)">↶</button>
+  <button id="redo" class="icon" title="Redo (⇧⌘Z)">↷</button>
+  <span class="grow"></span>
+  <button id="save" class="icon" title="Save over the original (⌘S)" aria-label="Save">💾</button>
+  <button id="saveCopy" class="icon" title="Save as a new file" aria-label="Save copy">⧉+</button>
+  <span class="sep"></span>
+  <span id="acts"></span>
+  <span class="sep"></span>
+  <button id="done" class="primary" title="Save, copy and close (↵). Esc closes without saving.">Done</button>
+</div>
+<div id="privacy" role="status"><span></span>
+  <button id="pvBlur" class="primary">Blur them</button><button id="pvAsIs">Share as is</button><button id="pvKeep">Keep visible</button>
+</div>
+<div id="main">
+<div id="stage"><div id="wrap"><canvas id="cv"></canvas><input id="text" type="text"><textarea id="note" placeholder="Note… (⌘↵ to place)"></textarea></div></div>
+<aside id="ask" aria-label="Ask AI">
+  <header><b>Ask AI</b><small id="askWhere" class="muted"></small><button id="askNew" title="Start over with the image as it is now">New</button><button id="askClose" aria-label="Close">✕</button></header>
+  <div id="askLog">
+    <div id="askChips">
+      <button data-q="What does this show? Explain it briefly.">What is this?</button>
+      <button data-q="Explain this error and how to fix it.">Explain this error</button>
+      <button data-q="Summarize the text in this screenshot.">Summarize</button>
+      <button data-q="Write down all the text in this screenshot, keeping its layout.">Copy out the text</button>
+    </div>
+  </div>
+  <div id="askForm">
+    <textarea id="askQ" rows="3" placeholder="Ask about this screenshot… (↵ to ask, ⇧↵ for a new line)"></textarea>
+    <div class="row"><small id="askNote" class="muted grow">Sends the image as you see it here (marks and crop included) and your question.</small><button id="askGo" class="primary">Ask</button></div>
+  </div>
+</aside>
+</div>
+<img id="printImg" alt="">
+<script src="common.js"></script>
+<script>
+  const path = qs.get('path');
+  const cv = $('#cv'), ctx = cv.getContext('2d'), textBox = $('#text');
+  const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#007aff', '#af52de', '#000000', '#ffffff'];
+  const img = new Image();
+  let tool = 'arrow', color = COLORS[0], width = 4;
+  let shapes = [], redo = [], draft = null, crop = null, dirty = false;
+  let found = []; // private details still waiting for a decision (see below)
+
+  // ---- setup ----
+  COLORS.forEach(c => {
+    const s = document.createElement('span');
+    s.className = 'swatch'; s.style.background = c; s.title = c;
+    if (c === '#ffffff') s.style.boxShadow = 'inset 0 0 0 1px #8888';
+    s.onclick = () => { color = c; $$('.swatch').forEach(x => x.classList.toggle('on', x === s)); };
+    $('#colors').append(s);
+  });
+  $('.swatch').classList.add('on');
+  $('#width').onchange = e => width = +e.target.value;
+  const setTool = t => { tool = t; $$('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); };
+  $$('.tool').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+  setTool('arrow');
+
+  img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; render(); };
+  img.onerror = () => toast('Could not open ' + path, 5000);
+  invoke('read_image', { path }).then(u => img.src = u, e => toast('Could not open: ' + e, 5000));
+
+  // ---- drawing ----
+  // Lines are drawn in image pixels; scale them so they look the same at any zoom.
+  const k = () => cv.width / cv.getBoundingClientRect().width;
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * k(), y: (e.clientY - r.top) * k() }; };
+  const norm = s => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) });
+
+  function drawShape(c, s) {
+    c.save();
+    c.strokeStyle = c.fillStyle = s.color; c.lineWidth = s.width; c.lineCap = c.lineJoin = 'round';
+    switch (s.type) {
+      case 'rect': { const r = norm(s); c.strokeRect(r.x, r.y, r.w, r.h); break; }
+      case 'ellipse': { const r = norm(s); c.beginPath(); c.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, 7); c.stroke(); break; }
+      case 'line': c.beginPath(); c.moveTo(s.x1, s.y1); c.lineTo(s.x2, s.y2); c.stroke(); break;
+      case 'arrow': {
+        const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1), head = Math.max(12, s.width * 4);
+        c.beginPath(); c.moveTo(s.x1, s.y1); c.lineTo(s.x2 - Math.cos(a) * head * .6, s.y2 - Math.sin(a) * head * .6); c.stroke();
+        c.beginPath(); c.moveTo(s.x2, s.y2);
+        c.lineTo(s.x2 - head * Math.cos(a - .45), s.y2 - head * Math.sin(a - .45));
+        c.lineTo(s.x2 - head * Math.cos(a + .45), s.y2 - head * Math.sin(a + .45));
+        c.closePath(); c.fill(); break;
+      }
+      case 'pen': case 'marker':
+        if (s.type === 'marker') { c.globalAlpha = .35; c.lineWidth = s.width * 4; c.lineCap = 'butt'; }
+        c.beginPath(); s.pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke(); break;
+      case 'text':
+        c.font = `600 ${s.size}px -apple-system, sans-serif`; c.textBaseline = 'top';
+        c.lineWidth = s.size / 6; c.strokeStyle = s.color === '#ffffff' ? '#000' : '#fff';
+        c.strokeText(s.text, s.x, s.y); c.fillText(s.text, s.x, s.y); break;
+      case 'note': {
+        // A yellow sticky note with wrapped dark text; sizes are in image pixels.
+        const pad = s.size * .7, lh = s.size * 1.3, w = s.w;
+        c.font = `500 ${s.size}px -apple-system, sans-serif`; c.textBaseline = 'top';
+        const lines = wrap(c, s.text, w - pad * 2);
+        const h = Math.max(s.size * 4, lines.length * lh + pad * 2);
+        c.shadowColor = '#0005'; c.shadowBlur = s.size * .8; c.shadowOffsetY = s.size * .2;
+        c.fillStyle = '#ffe066'; c.fillRect(s.x, s.y, w, h);
+        c.shadowColor = 'transparent'; c.fillStyle = '#222';
+        lines.forEach((l, i) => c.fillText(l, s.x + pad, s.y + pad + i * lh)); break;
+      }
+      case 'step': {
+        const r = s.size;
+        c.beginPath(); c.arc(s.x, s.y, r, 0, 7); c.fill();
+        c.fillStyle = s.color === '#ffffff' || s.color === '#ffcc00' ? '#000' : '#fff';
+        c.font = `700 ${r * 1.15}px -apple-system, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(s.n, s.x, s.y + r * .05); break;
+      }
+      case 'blur': {
+        const r = norm(s); if (r.w < 2 || r.h < 2) break;
+        // Pixelate from the original image so blurred text cannot be recovered from strokes on top.
+        const tile = s.tile || Math.max(6, Math.round(Math.min(r.w, r.h) / 14));
+        const t = document.createElement('canvas'); t.width = Math.ceil(r.w / tile); t.height = Math.ceil(r.h / tile);
+        t.getContext('2d').drawImage(img, r.x, r.y, r.w, r.h, 0, 0, t.width, t.height);
+        c.imageSmoothingEnabled = false; c.drawImage(t, 0, 0, t.width, t.height, r.x, r.y, r.w, r.h); break;
+      }
+    }
+    c.restore();
+  }
+
+  // Break text into lines that fit `max` pixels; typed line breaks are kept.
+  function wrap(c, text, max) {
+    return text.split('\n').flatMap(par => {
+      const out = []; let line = '';
+      for (const word of par.split(' ')) {
+        const t = line ? line + ' ' + word : word;
+        if (line && c.measureText(t).width > max) { out.push(line); line = word; } else line = t;
+      }
+      return [...out, line];
+    });
+  }
+
+  function render(showCrop = true) {
+    ctx.drawImage(img, 0, 0);
+    // Blur first so other marks stay sharp on top of it.
+    [...shapes, draft].filter(Boolean).sort((a, b) => (b.type === 'blur') - (a.type === 'blur')).forEach(s => drawShape(ctx, s));
+    const c = draft?.type === 'crop' ? norm(draft) : crop;
+    // While the privacy strip is up, outline what it found (never part of the exported image).
+    if (showCrop && found.length) {
+      ctx.save(); ctx.strokeStyle = '#ff9500'; ctx.lineWidth = 2 * k(); ctx.setLineDash([6 * k(), 4 * k()]);
+      found.forEach(f => { const b = box(f); ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); });
+      ctx.restore();
+    }
+    if (showCrop && c) {
+      ctx.save(); ctx.fillStyle = '#0008'; ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height); ctx.rect(c.x, c.y, c.w, c.h); ctx.fill('evenodd');
+      ctx.strokeStyle = '#fff'; ctx.setLineDash([8 * k(), 6 * k()]); ctx.lineWidth = 2 * k(); ctx.strokeRect(c.x, c.y, c.w, c.h); ctx.restore();
+    }
+  }
+
+  function commit(s) { shapes.push(s); redo = []; dirty = true; render(); }
+
+  cv.addEventListener('mousedown', e => {
+    if (textBox.style.display === 'block' || noteBox.style.display === 'block') return;
+    const p = pos(e), w = width * Math.max(1, k());
+    if (tool === 'text') return startText(p, e);
+    if (tool === 'note') return startNote(p, e);
+    if (tool === 'step') return commit({ type: 'step', x: p.x, y: p.y, color, size: 14 * Math.max(1, k()) * (width / 4 + .5), n: shapes.filter(s => s.type === 'step').length + 1 });
+    draft = ['pen', 'marker'].includes(tool) ? { type: tool, color, width: w, pts: [p] } : { type: tool, color, width: w, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
+  });
+  addEventListener('mousemove', e => {
+    if (!draft) return;
+    const p = pos(e);
+    if (draft.pts) draft.pts.push(p); else { draft.x2 = p.x; draft.y2 = p.y; }
+    render();
+  });
+  addEventListener('mouseup', () => {
+    if (!draft) return;
+    const d = draft; draft = null;
+    if (d.type === 'crop') {
+      const r = norm(d);
+      if (r.w > 8 && r.h > 8) { shapes.push({ type: 'crop-mark', prev: crop }); crop = r; dirty = true; }
+      setTool('arrow'); render(); return;
+    }
+    const big = d.pts ? d.pts.length > 1 : Math.hypot(d.x2 - d.x1, d.y2 - d.y1) > 3;
+    if (big) commit(d); else render();
+  });
+
+  function startText(p, e) {
+    const r = cv.getBoundingClientRect(), wr = $('#wrap').getBoundingClientRect();
+    const size = Math.round(width * 6 + 10);
+    Object.assign(textBox.style, { display: 'block', left: (e.clientX - wr.left) + 'px', top: (e.clientY - wr.top) + 'px', color, fontSize: size / k() + 'px' });
+    textBox.value = ''; textBox.focus();
+    textBox.onkeydown = ev => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') finishText(); if (ev.key === 'Escape') { textBox.style.display = 'none'; }
+    };
+    textBox.onblur = finishText;
+    function finishText() {
+      if (textBox.style.display !== 'block') return;
+      textBox.style.display = 'none';
+      if (textBox.value.trim()) commit({ type: 'text', x: p.x, y: p.y, text: textBox.value, color, size });
+    }
+  }
+
+  const noteBox = $('#note');
+  function startNote(p, e) {
+    const wr = $('#wrap').getBoundingClientRect();
+    Object.assign(noteBox.style, { display: 'block', left: (e.clientX - wr.left) + 'px', top: (e.clientY - wr.top) + 'px' });
+    noteBox.value = ''; noteBox.focus();
+    const place = () => {
+      if (noteBox.style.display !== 'block') return;
+      noteBox.style.display = 'none';
+      // On screen the note is 260 × 15 px; store it in image pixels so it looks the same.
+      if (noteBox.value.trim()) commit({ type: 'note', x: p.x, y: p.y, w: 260 * k(), size: 15 * k(), text: noteBox.value.trim() });
+    };
+    noteBox.onkeydown = ev => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) place();
+      if (ev.key === 'Escape') noteBox.style.display = 'none';
+    };
+    noteBox.onblur = place;
+  }
+
+  // ---- history ----
+  function undo() {
+    const s = shapes.pop(); if (!s) return;
+    if (s.type === 'crop-mark') { redo.push({ ...s, next: crop }); crop = s.prev; } else redo.push(s);
+    dirty = true; render();
+  }
+  function redoOne() {
+    const s = redo.pop(); if (!s) return;
+    if (s.type === 'crop-mark') { crop = s.next; shapes.push({ type: 'crop-mark', prev: s.prev }); } else shapes.push(s);
+    dirty = true; render();
+  }
+
+  // ---- output ----
+  function exportPng() {
+    render(false);
+    let out = cv;
+    if (crop) {
+      out = document.createElement('canvas'); out.width = Math.round(crop.w); out.height = Math.round(crop.h);
+      out.getContext('2d').drawImage(cv, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
+    }
+    const url = out.toDataURL('image/png');
+    render();
+    return url;
+  }
+  const copy = () => call('copy_image_data', { dataUrl: exportPng() }, 'Copied to clipboard');
+  const save = async asCopy => { const p = await call('save_image', { path, dataUrl: exportPng(), asCopy }, asCopy ? 'Saved a copy' : 'Saved'); if (!asCopy) dirty = false; return p; };
+  async function done() { await save(false); await copy(); closeWindow(); }
+
+  // Shares what you see (marks, blurs, crop) without saving over the original file.
+  async function share() { toast('Uploading…', 60000); const r = await call('share_image_data', { path, dataUrl: exportPng() }); toast('Uploaded', 1200); showLink(r); }
+
+  // ---- private details ----
+  // Emails, keys, card and phone numbers in the image: outlined and offered for blurring. `?share=ask`
+  // (sharing was paused to check them) adds "Share as is"; `?share=blur` blurs them and shares.
+  const mode = qs.get('share');
+  const box = f => { // padded, in image pixels
+    const W = img.naturalWidth, H = img.naturalHeight, pad = f.h * H * .3;
+    return { x1: f.x * W - pad, y1: f.y * H - pad, x2: (f.x + f.w) * W + pad, y2: (f.y + f.h) * H + pad };
+  };
+  const NAMES = { email: ['email', 'emails'], key: ['key or token', 'keys or tokens'], card: ['card number', 'card numbers'], phone: ['phone number', 'phone numbers'] };
+  function summary() {
+    const n = {}; found.forEach(f => n[f.kind] = (n[f.kind] || 0) + 1);
+    return Object.entries(n).map(([k, c]) => `${c} ${NAMES[k][c === 1 ? 0 : 1]}`).join(', ');
+  }
+  function closeStrip() { found = []; $('#privacy').classList.remove('show'); render(); }
+  // Coarse blocks, about half a line tall: small-block pixelation of known fonts can be reversed.
+  function blurAll() {
+    found.forEach(f => { const b = box(f); shapes.push({ type: 'blur', ...b, tile: Math.max(8, Math.round((b.y2 - b.y1) / 2)) }); });
+    redo = []; dirty = true; closeStrip();
+  }
+  $('#pvBlur').onclick = async () => { blurAll(); if (mode) await share(); };
+  $('#pvAsIs').onclick = async () => { closeStrip(); await share(); };
+  $('#pvKeep').onclick = closeStrip;
+  const loaded = new Promise(ok => img.addEventListener('load', ok, { once: true }));
+  Promise.all([invoke('find_private', { path }), loaded]).then(async ([f]) => {
+    found = f;
+    if (!found.length) { if (mode) await share(); return; } // nothing private after all
+    if (mode === 'blur') { const what = summary(); blurAll(); await share(); toast(`Blurred ${what} before sharing`, 4000); return; }
+    $('#privacy span').textContent = `This screenshot shows ${summary()}.` + (mode ? ' Blur them before sharing?' : '');
+    $('#pvBlur').textContent = mode ? 'Blur and share' : 'Blur them';
+    $('#pvAsIs').style.display = mode ? '' : 'none';
+    $('#pvKeep').textContent = mode ? 'Cancel' : 'Keep visible';
+    $('#privacy').classList.add('show');
+    render();
+  }).catch(() => {});
+  async function print() { $('#printImg').src = exportPng(); await $('#printImg').decode(); await call('print_page'); }
+  $('#undo').onclick = undo; $('#redo').onclick = redoOne;
+  $('#save').onclick = () => save(false); $('#saveCopy').onclick = () => save(true); $('#done').onclick = done;
+  const acts = captureBar($('#acts'), {
+    copy, share, print,
+    // Reads the saved file, so annotations and an unsaved crop don't change the text.
+    text: () => call('copy_capture_text', { path }, 'Text copied'),
+    ask: () => openAsk(!document.body.classList.contains('asking')),
+    open: () => call('open_path', { path }),
+    reveal: () => call('reveal', { path }),
+    remove: async () => { await call('delete_capture', { path }); closeWindow(); },
+  });
+  acts.set('ask', 'Ask AI about this screenshot (⌘K)');
+  acts.set('share', 'Upload what you see and get a public link (your file is not changed)');
+  acts.set('open', 'Open the saved file in the default app');
+
+  // ---- Ask AI ----
+  // The image is taken when the conversation starts, so follow-ups talk about the same picture;
+  // New starts over with the image as it is now. Answers are shown as plain text.
+  let turns = [], askImg = null, asking = false, warned = false;
+  const log = $('#askLog');
+  async function openAsk(on = true) {
+    document.body.classList.toggle('asking', on);
+    if (!on) return;
+    $('#askQ').focus();
+    try {
+      const srv = await invoke('ask_server');
+      $('#askWhere').textContent = `${srv.model || 'default model'} · ${srv.host}`;
+      $('#askWhere').title = `Questions and the image go to ${srv.host}`;
+    } catch (e) {
+      $('#askWhere').textContent = '';
+      const m = addMsg('error', String(e) + ' ');
+      const b = document.createElement('button'); b.textContent = 'Open Settings'; b.onclick = () => invoke('open_settings');
+      m.append(b);
+    }
+  }
+  function addMsg(role, text) {
+    const m = document.createElement('div');
+    m.className = 'msg ' + role; m.textContent = text;
+    if (role === 'assistant') {
+      const b = document.createElement('button'); b.textContent = 'Copy';
+      b.onclick = async () => toast(await invoke('copy_text', { text }).then(() => 'Answer copied', e => '⚠ ' + e));
+      m.append(b);
+    }
+    log.append(m); m.scrollIntoView({ block: 'end' });
+    return m;
+  }
+  async function askNow(q) {
+    q = (q ?? $('#askQ').value).trim();
+    if (!q || asking) return;
+    // Emails, keys, card or phone numbers still visible: say so once before they leave this computer.
+    if (!askImg && found.length && !warned) {
+      warned = true; $('#askQ').value = q;
+      addMsg('error', `This screenshot shows ${summary()}. Use “Blur them” above first, or press Ask again to send it as it is.`);
+      return;
+    }
+    asking = true; $('#askGo').disabled = true; $('#askChips').style.display = 'none';
+    $('#askQ').value = '';
+    addMsg('user', q);
+    const wait = addMsg('assistant-wait muted', 'Thinking…');
+    try {
+      if (!askImg) askImg = await aiImage(exportPng());
+      const next = [...turns, { role: 'user', content: q }];
+      const a = await invoke('ask_ai', { image: askImg, turns: next });
+      turns = [...next, { role: 'assistant', content: a }];
+      wait.remove(); addMsg('assistant', a);
+    } catch (e) {
+      wait.remove(); addMsg('error', String(e));
+      if (!turns.length) askImg = null; // try again with the image as it is then
+    } finally { asking = false; $('#askGo').disabled = false; $('#askQ').focus(); }
+  }
+  function newAsk() {
+    turns = []; askImg = null;
+    $$('.msg', log).forEach(m => m.remove());
+    $('#askChips').style.display = '';
+    $('#askQ').focus();
+  }
+  $('#askClose').onclick = () => openAsk(false);
+  $('#askNew').onclick = newAsk;
+  $('#askGo').onclick = () => askNow();
+  $$('#askChips button').forEach(b => b.onclick = () => askNow(b.dataset.q));
+  $('#askQ').addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askNow(); }
+    if (e.key === 'Escape') openAsk(false);
+  });
+  if (qs.get('ask')) img.addEventListener('load', () => openAsk(true), { once: true });
+
+  const KEYS = { a: 'arrow', r: 'rect', e: 'ellipse', l: 'line', p: 'pen', h: 'marker', t: 'text', n: 'step', s: 'note', b: 'blur', c: 'crop' };
+  addEventListener('keydown', e => {
+    if (e.target === textBox || e.target === noteBox || e.target.closest?.('#linkPanel') || e.target.closest?.('#ask')) return;
+    const m = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
+    if (m && key === 'k') { e.preventDefault(); acts.ask.click(); return; }
+    if (m && key === 'z') { e.preventDefault(); e.shiftKey ? redoOne() : undo(); }
+    else if (m && key === 'c') { e.preventDefault(); copy(); }
+    else if (m && key === 's') { e.preventDefault(); save(false); }
+    else if (m && key === 'p') { e.preventDefault(); print(); }
+    else if (e.key === 'Enter') done();
+    else if (e.key === 'Escape') { if (!dirty || confirmClose()) closeWindow(); }
+    else if (!m && KEYS[key]) setTool(KEYS[key]);
+  });
+  // Esc twice closes without saving.
+  let escAt = 0;
+  function confirmClose() {
+    if (Date.now() - escAt < 1500) return true;
+    escAt = Date.now(); toast('Unsaved changes: press Esc again to close without saving'); return false;
+  }
+</script>
+</body></html>

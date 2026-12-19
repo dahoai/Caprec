@@ -1,0 +1,64 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Select region</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { background: transparent; cursor: crosshair; overflow: hidden; }
+  #shade { position: fixed; inset: 0; background: rgba(0,0,0,.38); }
+  #sel { position: fixed; display: none; border: 2px solid #ff3b30; box-shadow: 0 0 0 9999px rgba(0,0,0,.38); }
+  #size { position: absolute; right: 0; bottom: -26px; background: #000c; color: #fff; font: 12px ui-monospace, monospace; padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
+  #hint { position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%); background: #000d; color: #fff; padding: 14px 20px; border-radius: 12px; text-align: center; font-size: 15px; pointer-events: none; }
+  #hint small { display: block; color: #bbb; margin-top: 4px; font-size: 12px; }
+</style></head>
+<body>
+<div id="shade"></div>
+<div id="sel"><span id="size"></span></div>
+<div id="hint">Drag to choose the area to record<small>Click once for the whole screen · Esc to cancel</small></div>
+<script src="common.js"></script>
+<script>
+  // The window covers one monitor; ox/oy is that monitor's top-left in global points.
+  // Rust sends the monitor each time it shows the (pre-created) window.
+  let ox = 0, oy = 0, W = innerWidth, H = innerHeight;
+  const sel = $('#sel'), shade = $('#shade'), size = $('#size'), hint = $('#hint');
+  let start = null, rect = null;
+
+  function reset() {
+    start = rect = null;
+    sel.style.display = 'none'; shade.style.display = 'block'; hint.style.display = 'block';
+    document.body.style.display = 'block';
+  }
+  // purpose: "record", or on Linux "shot" / "text" / "ask" (the overlay also picks screenshot regions there).
+  const HINTS = {
+    record: ['Drag to choose the area to record', 'Click once for the whole screen · Esc to cancel'],
+    shot: ['Drag to choose the area to capture', 'Click once for the whole screen · Esc to cancel'],
+    text: ['Drag over the text to copy', 'Esc to cancel'],
+    ask: ['Drag over what you want to ask about', 'Click once for the whole screen · Esc to cancel'],
+  };
+  listen('overlay-init', e => {
+    ({ x: ox, y: oy, w: W, h: H } = e.payload);
+    const [title, sub] = HINTS[e.payload.purpose] || HINTS.record;
+    hint.replaceChildren(title, Object.assign(document.createElement('small'), { textContent: sub }));
+    reset();
+  });
+
+  const box = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  addEventListener('mousedown', e => { if (e.button !== 0) return; start = { x: e.clientX, y: e.clientY }; hint.style.display = 'none'; });
+  addEventListener('mousemove', e => {
+    if (!start) return;
+    rect = box(start, { x: e.clientX, y: e.clientY });
+    Object.assign(sel.style, { display: 'block', left: rect.x + 'px', top: rect.y + 'px', width: rect.w + 'px', height: rect.h + 'px' });
+    shade.style.display = 'none';
+    size.textContent = `${Math.round(rect.w)} × ${Math.round(rect.h)}`;
+  });
+  addEventListener('mouseup', () => {
+    if (!start) return;
+    // A click (no real drag) records the whole monitor.
+    const r = rect && rect.w >= 8 && rect.h >= 8 ? rect : { x: 0, y: 0, w: W, h: H };
+    start = null;
+    document.body.style.display = 'none';
+    invoke('region_selected', { rect: { x: ox + r.x, y: oy + r.y, w: r.w, h: r.h } });
+  });
+  const cancel = () => { document.body.style.display = 'none'; invoke('cancel_select'); };
+  addEventListener('keydown', e => { if (e.key === 'Escape') cancel(); });
+  addEventListener('contextmenu', e => { e.preventDefault(); cancel(); });
+</script>
+</body></html>

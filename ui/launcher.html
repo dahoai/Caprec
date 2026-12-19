@@ -1,0 +1,139 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Caprec launcher</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { background: transparent; overflow: hidden; }
+  #bar {
+    margin: 3px; padding: 4px 0; border: 1px solid #ffffff26; border-radius: 14px;
+    background: #1c1c21f2; display: flex; flex-direction: column; align-items: center;
+    gap: 2px; box-shadow: 0 3px 12px #0005;
+  }
+  #bar button { width: 32px; height: 32px; border: 0; border-radius: 8px; padding: 0; background: transparent; color: #e4e3e8; display: grid; place-items: center; }
+  #bar button:hover { background: #ffffff20; color: white; }
+  #bar button:focus-visible { outline: 2px solid #a7c4ff; outline-offset: -2px; }
+  .divider { width: 18px; height: 1px; margin: 3px 0; background: #ffffff29; }
+  .icon { position: relative; display: block; width: 15px; height: 12px; }
+  .assistant-icon { display: block; width: 19px; height: 19px; fill: currentColor; }
+  .region-icon { border: 1.5px dashed currentColor; border-radius: 3px; }
+  .screen-icon { border: 1.5px solid currentColor; border-radius: 3px; }
+  .screen-icon::after { content: ''; position: absolute; width: 7px; height: 1.5px; background: currentColor; left: 3px; bottom: -4px; border-radius: 1px; }
+  .record-icon { width: 14px; height: 14px; border-radius: 50%; background: #ff3b30; }
+  #rec.active { background: #aa332d; }
+  #rec.active .record-icon { width: 11px; height: 11px; border-radius: 2px; background: white; }
+  #rec.paused { background: #644c2a; }
+  .mic-icon { width: 7px; height: 11px; margin-top: -4px; border: 1.5px solid currentColor; border-radius: 5px; }
+  .mic-icon::before { content: ''; position: absolute; left: -4px; bottom: -4px; width: 12px; height: 8px; border: 1.5px solid currentColor; border-top: 0; border-radius: 0 0 7px 7px; }
+  .mic-icon::after { content: ''; position: absolute; bottom: -7px; left: 2px; width: 1.5px; height: 3px; background: currentColor; }
+  .gallery-icon { width: 15px; height: 15px; }
+  .gallery-icon::after {
+    content: ''; position: absolute; top: 0; left: 0; width: 6px; height: 6px;
+    border-radius: 1.5px; background: currentColor;
+    box-shadow: 9px 0 currentColor, 0 9px currentColor, 9px 9px currentColor;
+  }
+  #dictate.listening { background: #343a79; color: #fff; }
+  #bar #dictate.working { background: #1e4f68; color: #fff; cursor: wait; opacity: 1; }
+  #dictate.error { background: #77501d; color: #fff; }
+  #handle { display: none; width: 4px; height: 64px; border-radius: 2px; background: #1c1c1ecc; box-shadow: 0 0 0 1px #fff4; margin: 75px auto 0; }
+  .mini #bar, .fold #bar { display: none; } .mini #handle { display: block; }
+  #fold { height: 18px !important; border-radius: 9px !important; font-size: 12px !important; color: #ffffffa0 !important; }
+  #tab { display: none; width: 16px; height: 44px; border: 0; padding: 0; border-radius: 8px 0 0 8px; background: #1c1c1ee8; color: #fff; font-size: 12px; box-shadow: 0 0 0 1px #fff3; }
+  .left #tab { border-radius: 0 8px 8px 0; }
+  .fold #tab { display: grid; place-items: center; }
+  #grip { width: 18px; height: 4px; border-radius: 2px; background: #ffffff40; margin: 2px 0 3px; cursor: grab; }
+</style></head>
+<body>
+<div id="handle" title="Move the mouse to the screen edge to open"></div>
+<button id="tab" data-a="unfold" title="Open the launcher"></button>
+<div id="bar">
+  <button id="fold" data-a="fold" title="Collapse to a small tab"></button>
+  <div id="grip" data-tauri-drag-region title="Drag to move"></div>
+  <button data-a="assistant" aria-label="Open Assistant" title="Assistant"><svg class="assistant-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4l1.9 5.6a2 2 0 0 0 1.3 1.3L18.8 13l-5.6 1.9a2 2 0 0 0-1.3 1.3L10 21.8l-1.9-5.6a2 2 0 0 0-1.3-1.3L1.2 13l5.6-2.1a2 2 0 0 0 1.3-1.3zM19 1.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg></button>
+  <div class="divider" aria-hidden="true"></div>
+  <button data-a="shot" aria-label="Capture region" title="Capture region or window"><span class="icon region-icon" aria-hidden="true"></span></button>
+  <button data-a="shot_full" aria-label="Capture full screen" title="Capture full screen"><span class="icon screen-icon" aria-hidden="true"></span></button>
+  <button data-a="record" id="rec" aria-label="Start screen recording" title="Start screen recording"><span class="icon record-icon" aria-hidden="true"></span></button>
+  <div class="divider" aria-hidden="true"></div>
+  <button id="dictate" data-a="dictate" aria-label="Start dictation" aria-pressed="false" title="Start dictation"><span class="icon mic-icon" aria-hidden="true"></span></button>
+  <button data-a="gallery" aria-label="Open Gallery" title="Gallery"><span class="icon gallery-icon" aria-hidden="true"></span></button>
+</div>
+<script src="common.js"></script>
+<script>
+  // The arrows point the way the bar will move: into the edge to fold, out of it to open.
+  // The side is read again on each change, since a drag can move the bar to the other edge.
+  async function show(mode = 'open') {
+    const left = (await invoke('get_settings')).launcher_side === 'left';
+    document.body.className = [left && 'left', mode !== 'open' && mode].filter(Boolean).join(' ');
+    $('#fold').textContent = left ? '‹' : '›';
+    $('#tab').textContent = left ? '›' : '‹';
+  }
+  let mode = 'open';
+  show();
+  listen('launcher-mode', ({ payload }) => {
+    mode = payload;
+    show(mode);
+  });
+  listen('launcher-position-changed', () => show(mode));
+  listen('settings-changed', () => show(mode));
+  const record = $('#rec');
+  let idlePolls = 0;
+  async function refreshRecording() {
+    try {
+      const status = await invoke('rec_status');
+      idlePolls = status ? 0 : idlePolls + 1;
+      if (!status && idlePolls < 2) return;
+      const active = Boolean(status);
+      const paused = status?.state === 'paused';
+      record.classList.toggle('active', active);
+      record.classList.toggle('paused', paused);
+      record.title = paused ? 'Stop paused recording' : active ? 'Stop screen recording' : 'Start screen recording';
+      record.setAttribute('aria-label', record.title);
+      record.setAttribute('aria-pressed', String(active));
+    } finally {
+      setTimeout(() => refreshRecording().catch(console.error), 600);
+    }
+  }
+  refreshRecording().catch(console.error);
+  const dictate = $('#dictate');
+  listen('dictation-state', ({ payload }) => {
+    dictate.classList.remove('listening', 'working', 'error');
+    dictate.disabled = payload === 'working';
+    if (payload === 'listening') {
+      dictate.classList.add('listening');
+      dictate.setAttribute('aria-pressed', 'true');
+      dictate.title = 'Dictation is listening; click again to stop and transcribe';
+      dictate.setAttribute('aria-label', 'Stop dictation');
+    } else if (payload === 'working') {
+      dictate.classList.add('working');
+      dictate.setAttribute('aria-pressed', 'false');
+      dictate.title = 'Dictation is transcribing your speech';
+      dictate.setAttribute('aria-label', 'Dictation is transcribing');
+    } else if (payload === 'error') {
+      dictate.classList.add('error');
+      dictate.title = 'Dictation could not start; check the notification or Dictation settings';
+      dictate.setAttribute('aria-label', 'Dictation could not start');
+      setTimeout(() => {
+        dictate.classList.remove('error');
+        if (!dictate.classList.contains('listening') && !dictate.classList.contains('working')) {
+          dictate.title = 'Start dictation; click again to stop and transcribe';
+          dictate.setAttribute('aria-label', 'Start dictation');
+        }
+      }, 2200);
+    } else {
+      dictate.setAttribute('aria-pressed', 'false');
+      dictate.title = 'Start dictation; click again to stop and transcribe';
+      dictate.setAttribute('aria-label', 'Start dictation');
+    }
+  });
+  $$('[data-a]').forEach(b => b.onclick = async () => {
+    try {
+      await invoke('launcher_action', { id: b.dataset.a });
+    } catch (error) {
+      if (b === dictate) {
+        dictate.classList.add('error');
+        dictate.title = 'Could not start dictation: ' + String(error);
+        setTimeout(() => dictate.classList.remove('error'), 2200);
+      }
+    }
+  });
+</script>
+</body></html>

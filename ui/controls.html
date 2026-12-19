@@ -1,0 +1,70 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Recording</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { background: transparent; overflow: hidden; }
+  #bar { margin: 4px; height: 44px; border-radius: 22px; background: #1c1c1ef0; color: #fff; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; box-shadow: 0 4px 14px #0006; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #ff3b30; animation: blink 1.2s infinite; }
+  .paused #dot { background: #ff9500; animation: none; }
+  @keyframes blink { 50% { opacity: .25; } }
+  #time { font: 600 15px ui-monospace, monospace; min-width: 52px; }
+  #bar button { background: #ffffff1a; border: 0; color: #fff; border-radius: 15px; height: 30px; padding: 0 11px; }
+  #bar button:hover { background: #ffffff33; }
+  #bar button:disabled { opacity: .6; }
+  #stop { background: #ff3b30 !important; }
+  .lvl { width: 44px; height: 6px; border-radius: 3px; background: #ffffff26; overflow: hidden; flex: none; }
+  .lvl i { display: block; height: 100%; width: 0; background: #30d158; transition: width .1s linear; }
+  .lvl.quiet i { background: #8e8e93; }
+  #grip { flex: 1; height: 100%; cursor: grab; }
+  .native-glass #bar { margin: 0; height: 100%; border-radius: 26px; background: transparent; box-shadow: inset 0 1px 0 #ffffff3d, inset 0 0 0 .5px #ffffff1c; }
+</style></head>
+<body>
+<div id="bar">
+  <span id="dot"></span><span id="time">00:00</span>
+  <span class="lvl" title="Microphone level (grey: nothing heard)"><i></i></span>
+  <span id="grip" data-tauri-drag-region></span>
+  <button id="pause" title="Pause / resume">Pause</button>
+  <button id="stop" title="Stop and save">Stop</button>
+  <button id="cancel" title="Discard">✕</button>
+</div>
+<script src="common.js"></script>
+<script>
+  const bar = $('#bar');
+  async function tick() {
+    const s = await invoke('rec_status');
+    if (!s) return; // busy writing a segment: keep showing "Pausing…" / "Resuming…"
+    $('#time').textContent = fmtTime(s.elapsed_ms);
+    if (s.busy || stopping) return;
+    bar.classList.toggle('paused', s.state === 'paused');
+    $('#pause').textContent = s.state === 'paused' ? 'Resume' : 'Pause';
+    $('#pause').disabled = false;
+  }
+  let stopping = false;
+  // Answer the click at once; the recorder needs up to a second or so to catch up.
+  function pending(label) {
+    $('#pause').disabled = true;
+    $('#pause').textContent = label;
+  }
+  // Live mic level: -60 dB (silence) = empty, -6 dB = full; grey when nothing is heard.
+  listen('mic-level', ({ payload: db }) => {
+    const pct = Math.max(0, Math.min(100, (db + 60) / 54 * 100));
+    $('.lvl i').style.width = pct + '%';
+    $('.lvl').classList.toggle('quiet', db < -50);
+  });
+  setInterval(tick, 250); tick();
+  $('#pause').onclick = () => {
+    const paused = bar.classList.contains('paused');
+    pending(paused ? 'Resuming…' : 'Pausing…');
+    bar.classList.toggle('paused', !paused);
+    invoke('rec_pause');
+  };
+  function end(cmd, label) {
+    stopping = true;
+    bar.querySelectorAll('button').forEach(b => b.disabled = true);
+    $('#stop').textContent = label;
+    invoke(cmd);
+  }
+  $('#stop').onclick = () => end('rec_stop', 'Saving…');
+  $('#cancel').onclick = () => end('rec_cancel', '…');
+</script>
+</body></html>

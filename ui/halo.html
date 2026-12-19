@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>cursor</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #ring { position: absolute; inset: 6px; border-radius: 50%; background: #ffd60a55; border: 3px solid #ffd60acc; box-sizing: border-box; }
+  #ring[hidden] { display: none; }
+  /* A click: a ring that grows from the pointer and fades. */
+  .ripple { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px;
+            border-radius: 50%; border: 3px solid #ff9f0a; box-sizing: border-box; animation: ripple .45s ease-out forwards; }
+  @keyframes ripple { from { transform: scale(.25); opacity: 1 } to { transform: scale(1.1); opacity: 0 } }
+</style></head>
+<body><div id="ring"></div>
+<script>
+  // ?ring=1 shows the halo around the mouse; ?clicks=1 draws a ripple at each click (Linux on X11,
+  // where the recorder cannot draw them).
+  const q = new URLSearchParams(location.search);
+  document.getElementById('ring').hidden = q.get('ring') === '0';
+  if (q.get('clicks') === '1') {
+    window.__TAURI__.event.listen('halo-click', () => {
+      const r = document.createElement('div');
+      r.className = 'ripple';
+      r.addEventListener('animationend', () => r.remove());
+      document.body.append(r);
+    });
+  }
+</script>
+</body></html>

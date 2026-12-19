@@ -1,0 +1,16 @@
+/target
+/gen
+.DS_Store
+/binaries/ffmpeg-*
+/binaries/whisper-cli-*
+/ui/vendor/
+.env
+.env.*
+secrets.json
+share.env
+*.pem
+*.p12
+*.pfx
+*.key
+
+/binaries/caprec-listen-system-*

@@ -1,0 +1,165 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Camera</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { background: transparent; overflow: hidden; }
+  /* The window is the bubble plus a strip below it for the toolbar. */
+  /* WebKit stops clipping video with overflow+border-radius after a resize, so clip with clip-path
+     and draw the white ring as its own layer. */
+  #frame { position: absolute; left: 4px; top: 4px; width: calc(100vw - 8px); height: calc(100vw - 8px); cursor: grab;
+    filter: drop-shadow(0 6px 10px #0007); }
+  #clip { position: absolute; inset: 0; background: #111; clip-path: circle(50%); }
+  #ring { position: absolute; inset: 0; border: 3px solid #fff; border-radius: 50%; pointer-events: none; }
+  .rounded #clip { clip-path: inset(0 round 22px); }
+  .rounded #ring { border-radius: 22px; }
+  video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); pointer-events: none; }
+  canvas { display: none; }
+  .blur canvas { display: block; } .blur video { visibility: hidden; }
+  #msg { position: absolute; inset: 0; display: grid; place-items: center; color: #ddd; font-size: 11px; text-align: center; padding: 18%; pointer-events: none; }
+  #tools { position: absolute; top: calc(100vw + 4px); left: 50%; transform: translateX(-50%); display: none; gap: 3px;
+    background: #1c1c1ef2; padding: 4px; border-radius: 12px; box-shadow: 0 4px 12px #0006; white-space: nowrap; }
+  .tools-open #tools { display: flex; }
+  #tools button { background: transparent; color: #fff; border: 0; border-radius: 8px; height: 26px; min-width: 26px; padding: 0 7px; font-size: 12px; }
+  #tools button:hover { background: #ffffff26; }
+  #tools button.on { background: #ff3b30; }
+  #tools .sep { width: 1px; background: #ffffff30; margin: 3px 2px; }
+</style></head>
+<body>
+<div id="frame">
+  <div id="clip">
+    <video id="v" autoplay playsinline muted></video>
+    <canvas id="c"></canvas>
+    <div id="msg">Starting camera…</div>
+  </div>
+  <div id="ring"></div>
+</div>
+<div id="tools">
+  <button data-size="140" title="Small">S</button><button data-size="220" title="Medium">M</button><button data-size="320" title="Large">L</button>
+  <span class="sep"></span>
+  <button id="shape" title="Circle or rounded square">◯</button>
+  <button id="blur" title="Blur the background">Blur</button>
+  <span class="sep"></span>
+  <button id="close" title="Hide the webcam bubble">✕</button>
+</div>
+<script src="common.js"></script>
+<script>
+  const video = $('#v'), canvas = $('#c'), ctx = canvas.getContext('2d');
+  const win = T.window.getCurrentWindow();
+  const log = m => invoke('js_log', { msg: String(m) }).catch(() => {});
+  addEventListener('error', e => log(e.message));
+  addEventListener('unhandledrejection', e => log(e.reason?.stack || e.reason));
+  let settings, stream, segmenter, blurOn = false, deviceUsed = null, blurLoading = false;
+
+  async function load() {
+    settings = await invoke('get_settings');
+    const rounded = settings.camera_shape === 'rounded';
+    document.body.classList.toggle('rounded', rounded);
+    $('#shape').textContent = rounded ? '▢' : '◯';
+    $$('[data-size]').forEach(b => b.classList.toggle('on', +b.dataset.size === settings.camera_size));
+    if (deviceUsed !== settings.camera_device) await startCamera(settings.camera_device);
+    setBlur(settings.camera_blur);
+  }
+
+  async function startCamera(deviceId) {
+    stream?.getTracks().forEach(t => t.stop());
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: 1280, height: 720 }, audio: false });
+      video.srcObject = stream;
+      deviceUsed = deviceId;
+      $('#msg').textContent = '';
+    } catch (e) {
+      $('#msg').textContent = 'Camera unavailable: ' + e.message;
+      log('camera: ' + e.message);
+    }
+  }
+
+  // ---- toolbar: click the bubble to show it, drag the bubble to move it ----
+  let down = null, hideTimer;
+  function showTools(on) {
+    document.body.classList.toggle('tools-open', on);
+    clearTimeout(hideTimer);
+    if (on) hideTimer = setTimeout(() => showTools(false), 10000);
+  }
+  $('#frame').addEventListener('mousedown', e => { if (e.button === 0) down = { x: e.screenX, y: e.screenY }; });
+  addEventListener('mousemove', e => {
+    if (!down) return;
+    if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) { down = null; win.startDragging(); }
+  });
+  addEventListener('mouseup', () => {
+    if (!down) return;
+    down = null;
+    showTools(!document.body.classList.contains('tools-open'));
+  });
+  $('#tools').addEventListener('mousemove', () => showTools(true)); // keep open while in use
+
+  // ---- background blur: MediaPipe selfie segmentation (downloaded once) ----
+  async function setBlur(on) {
+    blurOn = on;
+    $('#blur').classList.toggle('on', on);
+    document.body.classList.toggle('blur', on && !!segmenter);
+    if (!on || segmenter || blurLoading) return;
+    blurLoading = true;
+    $('#blur').textContent = 'Loading…';
+    try {
+      // Shipped inside the app (scripts/fetch-mediapipe.sh): nothing is loaded from the internet.
+      const at = f => new URL('vendor/mediapipe/' + f, location.href).href;
+      const vision = await import(at('vision_bundle.mjs'));
+      const files = { wasmLoaderPath: at('vision_wasm_internal.js'), wasmBinaryPath: at('vision_wasm_internal.wasm') };
+      segmenter = await vision.ImageSegmenter.createFromOptions(files, {
+        baseOptions: { modelAssetPath: at('selfie_segmenter.tflite') },
+        runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false });
+      document.body.classList.toggle('blur', blurOn);
+      requestAnimationFrame(frame);
+      log('blur: model loaded');
+    } catch (e) {
+      log('blur: ' + (e.stack || e));
+      $('#msg').textContent = 'Blur unavailable: ' + e.message;
+      setTimeout(() => $('#msg').textContent = '', 4000);
+    } finally {
+      blurLoading = false;
+      $('#blur').textContent = 'Blur';
+    }
+  }
+
+  const person = document.createElement('canvas'), pctx = person.getContext('2d');
+  const mask = document.createElement('canvas'), mctx = mask.getContext('2d');
+  let lastTs = 0, frameErr = false;
+  function frame() {
+    requestAnimationFrame(frame);
+    try { blurFrame(); } catch (e) { if (!frameErr) { frameErr = true; log('blur frame: ' + (e.stack || e)); } }
+  }
+  function blurFrame() {
+    if (!blurOn || !segmenter || video.readyState < 2) return;
+    const ts = performance.now();
+    if (ts <= lastTs) return;
+    lastTs = ts;
+    const w = video.videoWidth, h = video.videoHeight;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = person.width = w; canvas.height = person.height = h; }
+    const res = segmenter.segmentForVideo(video, ts);
+    const m = res.confidenceMasks?.[0];
+    if (!m) return;
+    if (mask.width !== m.width || mask.height !== m.height) { mask.width = m.width; mask.height = m.height; }
+    const conf = m.getAsFloat32Array(), img = mctx.createImageData(m.width, m.height);
+    for (let i = 0; i < conf.length; i++) img.data[i * 4 + 3] = conf[i] * 255;
+    mctx.putImageData(img, 0, 0);
+    res.close();
+    // Sharp person over a blurred copy of the frame.
+    ctx.filter = 'blur(14px)'; ctx.drawImage(video, 0, 0, w, h); ctx.filter = 'none';
+    pctx.globalCompositeOperation = 'copy'; pctx.drawImage(video, 0, 0, w, h);
+    pctx.globalCompositeOperation = 'destination-in'; pctx.drawImage(mask, 0, 0, w, h);
+    ctx.drawImage(person, 0, 0);
+  }
+
+  async function save(patch) {
+    settings = { ...(await invoke('get_settings')), ...patch };
+    await call('set_settings', { settings });
+  }
+  $$('[data-size]').forEach(b => b.onclick = () => call('camera_size', { size: +b.dataset.size }));
+  $('#shape').onclick = () => save({ camera_shape: settings.camera_shape === 'circle' ? 'rounded' : 'circle' });
+  $('#blur').onclick = () => save({ camera_blur: !settings.camera_blur });
+  $('#close').onclick = () => invoke('toggle_camera');
+  listen('settings-changed', load);
+  load();
+</script>
+</body></html>
