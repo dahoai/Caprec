@@ -47,10 +47,14 @@ Core capture, annotation, and gallery features run entirely on your computer. Op
 </p>
 
 <p align="center">
+  <img src="screenshots/launcher.png" alt="Rendering of the Caprec side launcher: a slim vertical bar with buttons for the Assistant, region screenshot, full-screen screenshot, recording, dictation, and gallery" width="600">
+</p>
+
+<p align="center">
   <img src="screenshots/menu.png" alt="Caprec menu bar icon with its menu open: screenshots, recording, assistant, dictation, audio toggles, gallery, and settings" width="281">
 </p>
 
-<p align="center"><sub>The annotation editor is shown at the top of this page, followed by the gallery and the Caprec menu bar menu.</sub></p>
+<p align="center"><sub>The annotation editor is shown at the top of this page, followed by the gallery, a rendering of the side launcher (it is hidden from screenshots and recordings), and the Caprec menu bar menu.</sub></p>
 
 ## Features
 
