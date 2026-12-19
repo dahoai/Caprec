@@ -383,6 +383,13 @@ fn above_everything(w: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn above_everything(w: &WebviewWindow) { let _ = w.set_always_on_top(true); }
 
+/// Make a window cover a whole monitor. Size first, then position: macOS grows a window upwards from
+/// its bottom edge, so one still at its first, smaller size would end up too high.
+fn cover(w: &WebviewWindow, m: crate::capture::Rect) {
+    let _ = w.set_size(tauri::LogicalSize::new(m.w, m.h));
+    let _ = w.set_position(tauri::LogicalPosition::new(m.x, m.y));
+}
+
 // ---------- live control overlay ----------
 
 static LIVE_MARK_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -416,8 +423,7 @@ pub fn show_live_mark(app: &AppHandle, mark: serde_json::Value, display: crate::
 fn show_live_mark_main(app: &AppHandle, mark: serde_json::Value, m: crate::capture::Rect) {
     if app.get_webview_window("live-overlay").is_none() { create_live_overlay(app) }
     let Some(w) = app.get_webview_window("live-overlay") else { return };
-    let _ = w.set_position(tauri::LogicalPosition::new(m.x, m.y));
-    let _ = w.set_size(tauri::LogicalSize::new(m.w, m.h));
+    cover(&w, m);
     let _ = w.emit("live-mark", mark);
     #[cfg(target_os = "macos")]
     show_inactive(&w);
@@ -518,8 +524,7 @@ pub fn open_overlay_for(app: &AppHandle, pick: Pick) {
     let Some(w) = app.get_webview_window("overlay") else { return };
     if w.is_visible().unwrap_or(false) { return }
     let Some(m) = monitor_rect(app) else { notify("No monitor found"); return };
-    let _ = w.set_position(tauri::LogicalPosition::new(m.x, m.y));
-    let _ = w.set_size(tauri::LogicalSize::new(m.w, m.h));
+    cover(&w, m);
     let purpose = match pick { Pick::Record => "record", Pick::Shot => "shot", Pick::Text => "text", Pick::Ask => "ask" };
     let _ = w.emit("overlay-init", OverlayInit { x: m.x, y: m.y, w: m.w, h: m.h, purpose });
     let _ = w.show();
