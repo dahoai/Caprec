@@ -2,8 +2,8 @@
 
 ### Love screen recording, hate subscription prompts?
 
-Capture, annotate, and share with Caprec: a free, open-source Mac app with no subscription or credit card required.
-Caprec itself is free to use; optional speech and cloud-sharing services are configured by you and may have their own charges.
+Capture, annotate and share your screen, or tell Caprec what to do and let it work your Mac for you. It's a free, open-source app with no subscription, credit card or Caprec account.
+Optional AI, speech and cloud-sharing services are set up by you and may have their own charges.
 
 For macOS 13+ on Apple Silicon and Intel. Everything the app needs is inside Caprec.app—nothing to install with Homebrew.
 
@@ -22,6 +22,22 @@ For macOS 13+ on Apple Silicon and Intel. Everything the app needs is inside Cap
 
 All shortcuts can be changed in Settings. The menu bar icon has everything else: 5-second delayed screenshot, full-screen recording, mic / system audio / webcam toggles, last capture, gallery, settings.
 
+## Live: tell your Mac what to do
+
+Press **⌘\**, then type a request, or press **Live** and say it:
+
+- "Open Notes and write hello"
+- "Open WhatsApp and find my chat with Sam"
+- "What is this error?"
+
+Live reads the app in front of you, then clicks, types, scrolls and opens apps step by step until it's done.
+
+- **You stay in charge.** Move the mouse or press Esc to take over. Clicking a button it recognises as sending, deleting or paying waits for your Confirm.
+- **Off limits.** It won't act in terminals, code editors or password fields.
+- **Bring your own AI.** It uses your OpenAI API key or your ChatGPT plan (a preview from OpenAI). While it works, screenshots of your screen go to that provider.
+
+It can make mistakes, so watch it work. Full details are under [Features](#features).
+
 ## Screenshots
 
 <p align="center">
@@ -31,7 +47,7 @@ All shortcuts can be changed in Settings. The menu bar icon has everything else:
 
 ## About
 
-Caprec is an independent macOS menu-bar app that brings screenshots, screen recording, annotation, and capture management together. Captures stay on your Mac unless you choose to share them or use a service you configure. No Caprec account is required.
+Caprec is an independent macOS menu-bar app that brings screenshots, screen recording, annotation, capture management and an AI assistant that can work your apps together. Captures stay on your Mac unless you choose to share them or use a service you configure. No Caprec account is required.
 
 ## Features
 
@@ -63,9 +79,8 @@ Captures and settings stay on this Mac unless you choose to share or use a confi
 
 ## Install on a Mac
 
-Download `Caprec_<version>_universal.dmg` from the [latest release](https://github.com/dahoai/Caprec/releases/latest), open it, and drag Caprec to Applications. It is not notarized by Apple (that needs a paid
-Developer ID), so only install builds from a source you trust. If macOS blocks an app you trust, use System Settings
-→ Privacy & Security → **Open Anyway**. Do not remove quarantine from an app you have not verified.
+Download `Caprec_<version>_universal.dmg` from the [latest release](https://github.com/dahoai/Caprec/releases/latest), open it, and drag Caprec to Applications. It is not notarized by Apple yet, so macOS
+blocks the first launch: go to System Settings → Privacy & Security and press **Open Anyway**.
 
 Then allow Caprec in Privacy & Security → Screen & System Audio Recording, Microphone and Camera when asked.
 Opening Caprec at login can be enabled in Settings → Open Caprec at login.
