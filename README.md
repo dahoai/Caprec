@@ -116,7 +116,7 @@ Requires macOS 13 or later on Apple Silicon or Intel. Everything the app needs i
 2. Open the disk image and drag **Caprec** to **Applications**.
 3. Launch Caprec and grant permissions when asked in **System Settings → Privacy & Security**: Screen & System Audio Recording, Microphone, and Camera. Accessibility is needed for dictation pasting, Read Aloud, and Live control.
 
-> **First launch:** Caprec is not notarized by Apple yet, so macOS will block the first launch. Go to **System Settings → Privacy & Security** and press **Open Anyway**.
+The download is signed and notarized by Apple, so it opens normally.
 
 Opening Caprec at login can be enabled in **Settings → Open Caprec at login**.
 
@@ -338,7 +338,7 @@ Caprec is at **v0.9.1** and under active development.
 - [x] Ask AI, Assistant panel, Live control, Listen, and ChatGPT plan support
 - [x] Share links to S3-compatible storage with private-details checks
 - [x] Linux support (build from source)
-- [ ] Apple-notarized macOS release
+- [x] Apple-notarized macOS release
 - [ ] Prebuilt Linux packages in GitHub Releases
 
 ## Contributing
