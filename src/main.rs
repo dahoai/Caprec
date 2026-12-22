@@ -6,12 +6,18 @@ mod capture;
 mod chatgpt;
 mod control;
 mod dictate;
+mod instant;
 mod launcher;
 mod listen;
 mod ax;
 mod live;
+mod live_files;
+mod live_log;
 mod live_memory;
 mod meter;
+mod parakeet;
+mod local_tts;
+mod models;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod sys;
@@ -109,7 +115,8 @@ fn run() {
             region_selected, cancel_select, rec_status, rec_pause, rec_stop, rec_cancel,
             toggle_camera, camera_size, open_gallery, open_settings, js_log,
             share_status, set_share_secret, test_share, dictate_stop, dictate_cancel, list_mics, test_mic, launcher_action, print_page,
-            set_speech_key, test_tts,
+            set_speech_key, test_tts, model_defaults, check_models, tts_voices,
+            tts_local_status, tts_local_download, tts_local_cancel, tts_local_delete,
             chatgpt_status, chatgpt_models, chatgpt_sign_in, chatgpt_cancel, chatgpt_sign_out,
             whisper_models, whisper_download, whisper_cancel, whisper_delete,
         ])
@@ -163,6 +170,7 @@ pub fn menu_action(app: &AppHandle, id: &str) {
         "shot_ask" => capture::screenshot(app.clone(), Shot::Ask),
         "assistant" => ui::toggle_assistant(app),
         "assistant_ask" => ui::show_assistant_ask(app),
+        "live" => ui::toggle_live(app),
         "assistant_up" | "assistant_down" | "assistant_left" | "assistant_right" => {
             ui::move_assistant_action(app, id.trim_start_matches("assistant_"));
         }
@@ -217,6 +225,7 @@ fn configured_shortcuts(s: &Settings) -> Vec<(&str, &'static str)> {
         (&s.hotkey_assistant, "assistant"), (&s.hotkey_assistant_ask, "assistant_ask"),
         (&s.hotkey_assistant_up, "assistant_up"), (&s.hotkey_assistant_down, "assistant_down"),
         (&s.hotkey_assistant_left, "assistant_left"), (&s.hotkey_assistant_right, "assistant_right"),
+        (&s.hotkey_live, "live"),
     ]
 }
 
@@ -889,6 +898,47 @@ fn set_server_key(which: &str, key: &str) -> Result<(), String> {
 #[tauri::command]
 fn set_speech_key(which: String, key: String) -> Result<(), String> { set_server_key(&which, &key) }
 
+// ---------- commands: AI models ----------
+
+#[tauri::command]
+fn model_defaults() -> models::Defaults { models::DEFAULTS }
+
+/// What the provider offers for each job. Sends a key, so for the Settings window only.
+#[tauri::command]
+async fn check_models(window: tauri::WebviewWindow, which: String, url: String, key: String, wants: Vec<models::Want>) -> Result<Vec<models::Found>, String> {
+    if window.label() != "settings" { return Err("Open Settings to choose a model.".into()) }
+    let s = window.state::<AppState>().settings();
+    models::check(&s, &which, &url, &key, &wants)
+}
+
+/// Voices from the chosen speech server; empty when the server has no voice endpoint.
+#[tauri::command]
+async fn tts_voices(window: tauri::WebviewWindow, url: String, key: String) -> Result<Vec<models::Voice>, String> {
+    if window.label() != "settings" { return Err("Open Settings to choose a voice.".into()) }
+    let s = window.state::<AppState>().settings();
+    tauri::async_runtime::spawn_blocking(move || models::voices(&s, &url, &key)).await.map_err(|e| e.to_string())?
+}
+
+/// Whether local read aloud (Supertonic) is available and downloaded.
+#[tauri::command]
+fn tts_local_status() -> serde_json::Value { local_tts::status() }
+
+#[tauri::command]
+async fn tts_local_download(app: AppHandle) -> Result<String, String> {
+    let progress_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        local_tts::install(&mut |done, total| {
+            let _ = progress_app.emit("tts-local-progress", serde_json::json!({ "done": done, "total": total }));
+        }).map(|p| p.to_string_lossy().into_owned())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn tts_local_cancel() { local_tts::cancel(); }
+
+#[tauri::command]
+fn tts_local_delete() -> Result<(), String> { local_tts::delete() }
+
 // ---------- commands: ChatGPT plan ----------
 
 #[tauri::command]
@@ -986,9 +1036,10 @@ mod tests {
     #[test]
     fn default_assistant_shortcuts_are_valid_and_unique() {
         let parsed = parse_shortcuts(&configured_shortcuts(&Settings::default())).unwrap();
-        assert_eq!(parsed.len(), 15);
+        assert_eq!(parsed.len(), 16);
         assert!(parsed.iter().any(|(_, a)| *a == "assistant"));
         assert!(parsed.iter().any(|(_, a)| *a == "assistant_ask"));
+        assert!(parsed.iter().any(|(_, a)| *a == "live"));
     }
 
     #[test]

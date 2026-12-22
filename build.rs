@@ -56,5 +56,8 @@ fn compile_live_capture() {
 
 fn main() {
     compile_live_capture();
+    // The pages are embedded into the binary at compile time; without this, ui-only edits
+    // rebuild nothing and the app keeps serving the old HTML.
+    println!("cargo:rerun-if-changed=ui");
     tauri_build::build()
 }

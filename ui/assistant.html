@@ -60,7 +60,7 @@
       height: 100%;
       min-height: 0;
       display: grid;
-      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-rows: auto minmax(0, 1fr);
       overflow: hidden;
       border: 1px solid #ffffff28;
       border-radius: 18px;
@@ -91,19 +91,21 @@
     #dragRegion {
       min-width: 0;
       display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 15px 14px 10px 16px;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px 7px 14px;
       cursor: grab;
     }
-    #liveButton { flex: none; margin-left: auto; min-width: 58px; }
+    #liveButton { flex: none; margin-left: auto; min-width: 52px; min-height: 28px; padding: 3px 10px; }
+    #listenButton { min-height: 28px; padding: 3px 10px; }
+    #hideButton { min-height: 28px; }
     #liveButton[data-state="starting"], #liveButton[data-state="active"] { background: #15405f; color: #fff; border-color: #78aaff88; }
     #liveButton[data-state="active"]::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; border-radius: 50%; background: #7dd3fc; animation: pulse 1.4s ease-in-out infinite; }
     #listenButton { flex: none; min-width: 76px; }
     #listenButton[data-state="recording"] { background: #51367d; color: #fff; border-color: #c4a2ff77; }
     #listenButton[data-state="recording"]::before { content: ''; display: inline-block; vertical-align: 1px; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #e4caff; }
-    #listenContext { flex: 0 1 auto; min-height: 0; max-height: 40%; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #10101455; padding: 7px 10px; }
-    #listenContext summary { cursor: pointer; padding: 4px 0; font-weight: 600; color: var(--text); }
+    #listenContext { flex: 0 1 auto; min-height: 0; max-height: 32%; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #10101455; padding: 4px 9px; font-size: 11px; }
+    #listenContext summary { cursor: pointer; padding: 2px 0; font-weight: 600; color: var(--muted); }
     #listenTranscript, #listenInsights { max-height: 6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--muted); margin: 3px 0; }
     #listenError { color: #ff9d97; overflow-wrap: anywhere; }
     #clearListen, #showListen { margin-top: 5px; min-height: 25px; font-size: 10px; }
@@ -143,39 +145,43 @@
       min-height: 0;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 10px 14px 11px;
+      gap: 8px;
+      padding: 4px 12px 8px;
       overflow: hidden;
     }
     #askForm { flex: none; margin: 0; }
-    .field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 1px 7px; }
-    .field-head label { color: #e8e7e9; font-size: 11px; font-weight: 650; letter-spacing: .01em; }
-    #questionCount { color: var(--faint); font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; }
-    #questionCount.over { color: #ff8c85; }
+    .composer-row { display: flex; align-items: flex-end; gap: 6px; }
+    .field-head { display: none; }
+    #questionCount { display: none; }
     #question {
-      width: 100%;
-      height: 78px;
-      min-height: 56px;
-      max-height: 130px;
+      flex: 1;
+      min-width: 0;
+      width: auto;
+      height: 40px;
+      min-height: 40px;
+      max-height: 120px;
       display: block;
-      resize: vertical;
-      padding: 10px 11px;
+      resize: none;
+      padding: 9px 11px;
       border: 1px solid #ffffff1c;
-      border-radius: 10px;
+      border-radius: 12px;
       outline: none;
       background: #101014b8;
       color: var(--text);
       line-height: 1.45;
+      overflow-y: auto;
       user-select: text;
       -webkit-user-select: text;
     }
+    .composer-row button { flex: none; min-height: 40px; min-width: 58px; padding: 0 12px; border-radius: 12px; }
     #question::placeholder { color: #85848a; }
     #question:hover { border-color: #ffffff34; }
     #question:focus { border-color: #78aaff99; box-shadow: 0 0 0 2px #78aaff18; }
     #question[aria-invalid="true"] { border-color: #ff453aaa; }
-    .question-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 6px 1px 0; }
-    .question-hint { color: #85848a; font-size: 10px; }
-    #questionError { margin: 5px 2px 0; color: #ff8c85; font-size: 11px; }
+    .question-meta { display: flex; justify-content: flex-end; margin: 0; }
+    .question-hint { display: none; }
+    #planNote { margin-top: 4px; }
+    #questionError { margin: 4px 2px 0; color: #ff8c85; font-size: 11px; }
 
     .answer-panel {
       flex: 1;
@@ -187,21 +193,22 @@
       background: transparent;
     }
     .answer-head {
-      min-height: 34px;
+      min-height: 28px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 4px 0;
-      border-bottom: 1px solid #ffffff10;
+      gap: 6px;
+      padding: 0;
+      border-bottom: 0;
     }
-    .answer-head > strong { color: #e8e7e9; font-size: 10.5px; font-weight: 650; }
-    #answerKind { flex: 1; color: var(--faint); font-size: 9px; }
-    #copyButton { min-height: 25px; padding: 1px 8px; border-color: transparent; background: transparent; color: #b7b6ba; font-size: 10px; }
+    .answer-head > strong { color: #e8e7e9; font-size: 11px; font-weight: 650; }
+    #liveTitle { display: none; }
+    #answerPanel .answer-head > strong, #answerKind { display: none; }
+    #copyButton { margin-left: auto; min-height: 22px; padding: 0 6px; border-color: transparent; background: transparent; color: #b7b6ba; font-size: 10px; }
     #output { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #55555c transparent; scrollbar-width: thin; }
     #answer {
       min-height: 100%;
       margin: 0;
-      padding: 12px 2px 18px;
+      padding: 8px 2px 12px;
       color: #ececf0;
       font: inherit;
       line-height: 1.55;
@@ -217,12 +224,12 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 23px 8px;
-      text-align: left;
+      padding: 12px 8px;
+      text-align: center;
     }
-    .state h2 { margin: 10px 0 5px; color: #eeedf0; font-size: 13px; font-weight: 620; letter-spacing: -.08px; }
-    .state p { max-width: 300px; margin: 0; color: #aaa9ad; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
-    .suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
+    .state h2 { margin: 8px 0 4px; color: #eeedf0; font-size: 13px; font-weight: 620; letter-spacing: -.08px; }
+    .state p { max-width: 280px; margin: 0; color: #aaa9ad; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+    .suggestions { display: none; }
     .suggestion { min-height: 27px; padding: 3px 9px; border-color: #ffffff1d; border-radius: 7px; background: #ffffff07; color: #d0cfd2; font-size: 10px; }
     .suggestion:hover:not(:disabled) { background: #ffffff12; border-color: #ffffff38; }
     .empty-symbol {
@@ -257,30 +264,23 @@
     #liveConfirm .confirm-buttons { display: flex; justify-content: flex-end; gap: 7px; }
     #liveConfirm button { min-height: 26px; padding: 2px 12px; font-size: 10.5px; }
     #liveStatus { flex: 1; min-width: 0; color: #b9dcff; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #liveStopButton, #liveCopyButton { min-height: 26px; padding: 2px 10px; font-size: 10.5px; }
-    #liveScroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 11px 2px 16px; }
-    #liveText { color: #ececf0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+    #liveStopButton, #liveCopyButton, #liveLogToggle { min-height: 24px; padding: 1px 8px; font-size: 10.5px; }
+    #liveLogToggle { border-color: transparent; background: transparent; color: #b7b6ba; }
+    #liveLogToggle:hover:not(:disabled) { color: #fff; background: #ffffff12; border-color: transparent; }
+    #liveScroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 2px 10px; }
+    #liveText { color: #ececf0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
     #liveText:empty { display: none; }
-    #liveLog { margin-top: 8px; padding-top: 8px; border-top: 1px solid #ffffff10; color: #a9b7c9; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #liveLog { display: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid #ffffff10; color: #a9b7c9; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #livePanel.show-log #liveLog { display: block; }
     #liveLog:empty { display: none; border-top: 0; margin-top: 0; padding-top: 0; }
     #liveLog .bad { color: #ff9d97; }
     #answerFooter.bad { color: #ff8c85; }
 
-    .actions {
-      min-height: 52px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 14px 10px;
-      border-top: 1px solid #ffffff12;
-      background: #111115a8;
-    }
     #planNote { flex: none; padding: 0; border: 0; background: none; color: #a9a8ad; font-size: 10px; text-decoration: underline; }
     #planNote:hover { color: #fff; }
-    #actionHint { flex: 1; min-width: 0; color: #929196; font-size: 10px; line-height: 1.35; }
-    .action-buttons { flex: none; display: flex; gap: 7px; }
-    .action-buttons button { min-width: 66px; }
-    #askButton { min-width: 82px; }
+    #actionHint { margin: 4px 2px 0; color: #929196; font-size: 10px; line-height: 1.35; }
+    #actionHint:empty { display: none; }
+    #askButton { min-width: 62px; }
 
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes pulse { 50% { opacity: .35; } }
@@ -289,18 +289,15 @@
       55%, 100% { transform: translateX(245%); }
     }
     @media (max-height: 520px) {
-      #dragRegion { padding: 9px 11px 7px 13px; }
-      .workspace { gap: 7px; padding: 7px 11px 8px; }
-      .field-head { margin-bottom: 4px; }
-      #question { height: 58px; min-height: 48px; }
+      #dragRegion { padding: 8px 10px 6px 12px; }
+      .workspace { gap: 6px; padding: 3px 10px 6px; }
+      #question { height: 40px; min-height: 40px; }
       .question-hint { display: none; }
-      .question-meta { margin: 0; }
-      .answer-head { min-height: 30px; }
-      .state { min-height: 0; justify-content: flex-start; padding: 9px 7px; }
-      .state h2 { margin: 6px 0 3px; font-size: 12px; }
+      .answer-head { min-height: 24px; }
+      .state { min-height: 0; padding: 6px; }
+      .state h2 { margin: 5px 0 2px; font-size: 12px; }
       .state p { font-size: 10px; line-height: 1.4; }
-      .suggestions { display: none; }
-      .actions { min-height: 46px; padding: 6px 11px 8px; }
+      .actions { min-height: 38px; padding: 4px 10px 6px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition: none !important; }
@@ -324,21 +321,8 @@
   </header>
 
   <div class="workspace">
-    <form id="askForm" novalidate>
-      <div class="field-head">
-        <label for="question" id="questionLabel">Question</label>
-        <span id="questionCount">0 / 20,000</span>
-      </div>
-      <textarea id="question" rows="3" placeholder="Ask about your screen, or say what to do…" aria-describedby="questionHint questionError" spellcheck="true"></textarea>
-      <div class="question-meta">
-        <span id="questionHint" class="question-hint">Your screen is sent only while Caprec works on what you ask.</span>
-        <button id="planNote" type="button" title="Open your ChatGPT usage settings" hidden>Using ChatGPT plan · Manage usage</button>
-      </div>
-      <div id="questionError" role="alert" hidden></div>
-    </form>
-
     <section id="listenContext" aria-label="Conversation" hidden>
-      <details id="transcriptDetails" open><summary>Transcript</summary><div id="listenTranscript"></div></details>
+      <details id="transcriptDetails"><summary>Transcript</summary><div id="listenTranscript"></div></details>
       <details id="insightsDetails"><summary>Insights</summary><div id="listenInsights"></div></details>
       <div id="listenError" role="status"></div>
       <button id="clearListen" type="button" title="Clears this panel; a saved file is kept">Clear transcript</button>
@@ -350,6 +334,7 @@
         <strong id="liveTitle">Live</strong>
         <span id="liveStatus" role="status" aria-live="polite">Starting…</span>
         <button id="liveCopyButton" type="button" hidden>Copy</button>
+        <button id="liveLogToggle" type="button" aria-expanded="false" hidden>Details</button>
         <button id="liveStopButton" type="button">Stop</button>
       </div>
       <div id="liveScroll">
@@ -374,8 +359,8 @@
       <div id="output">
         <div id="emptyState" class="state">
           <div class="empty-symbol" aria-hidden="true">✳</div>
-          <h2 id="emptyTitle">Your screen, in context</h2>
-          <p id="emptyText">Ask about the display under your pointer, or tell Caprec what to do: open apps, find things, write and click for you.</p>
+          <h2 id="emptyTitle">Ready</h2>
+          <p id="emptyText">Ask about your screen, or say what to do.</p>
           <div class="suggestions" aria-label="Question starters">
             <button class="suggestion" type="button" data-suggestion="Summarize this screen">Summarize</button>
             <button class="suggestion" type="button" data-suggestion="Explain the error shown here">Explain an error</button>
@@ -398,15 +383,25 @@
       </div>
       <div id="answerFooter" hidden><span id="answerNote" role="status"></span></div>
     </section>
-  </div>
 
-  <footer class="actions">
-    <div id="actionHint">Enter to ask · Shift+Enter for a new line · Esc to hide</div>
-    <div class="action-buttons">
-      <button id="cancelButton" type="button" disabled hidden>Cancel</button>
-      <button id="askButton" class="primary" type="submit" form="askForm" disabled>Ask</button>
-    </div>
-  </footer>
+    <form id="askForm" novalidate>
+      <div class="field-head">
+        <label for="question" id="questionLabel">Question or request</label>
+        <span id="questionCount">0 / 20,000</span>
+      </div>
+      <div class="composer-row">
+        <textarea id="question" rows="1" placeholder="Ask or say what to do…" aria-describedby="questionHint questionError" spellcheck="true"></textarea>
+        <button id="cancelButton" type="button" disabled hidden>Cancel</button>
+        <button id="askButton" class="primary" type="submit" form="askForm" disabled>Ask</button>
+      </div>
+      <div class="question-meta">
+        <span id="questionHint" class="question-hint">Your screen is sent only while Caprec works on what you ask.</span>
+        <button id="planNote" type="button" title="Open your ChatGPT usage settings" hidden>Using ChatGPT plan · Manage usage</button>
+      </div>
+      <div id="questionError" role="alert" hidden></div>
+      <div id="actionHint"></div>
+    </form>
+  </div>
 </main>
 
 <script>
@@ -419,7 +414,7 @@
   const MAX_ANSWER = 100000;
   const ASK_HINT = 'Your screen is sent only while Caprec works on what you ask.';
   const TALK_HINT = 'Your screen and the recent conversation are sent while Caprec works on what you ask.';
-  const DEFAULT_HINT = 'Enter to ask · Shift+Enter for a new line · Esc to hide';
+  const DEFAULT_HINT = '';
 
   const question = $('question');
   const output = $('output');
@@ -465,8 +460,17 @@
   const liveConfirmText = $('liveConfirmText');
   const liveConfirmYes = $('liveConfirmYes');
   const liveConfirmCancel = $('liveConfirmCancel');
+  const liveLogToggle = $('liveLogToggle');
   let liveConfirmNonce = 0;
   const answerPanel = $('answerPanel');
+
+  function updateLiveLogToggle() {
+    const count = liveLogEl.childElementCount;
+    const open = livePanel.classList.contains('show-log');
+    liveLogToggle.hidden = count === 0;
+    liveLogToggle.textContent = open ? 'Hide details' : count > 1 ? 'Details (' + count + ')' : 'Details';
+    liveLogToggle.setAttribute('aria-expanded', String(open));
+  }
 
   function hideLiveConfirm() {
     liveConfirmNonce = 0;
@@ -485,7 +489,8 @@
     if (bad) row.className = 'bad';
     liveLogEl.append(row);
     while (liveLogEl.childElementCount > 200) liveLogEl.firstElementChild.remove();
-    $('liveScroll').scrollTop = $('liveScroll').scrollHeight;
+    updateLiveLogToggle();
+    if (livePanel.classList.contains('show-log')) $('liveScroll').scrollTop = $('liveScroll').scrollHeight;
   }
 
   function applyLiveUI() {
@@ -513,6 +518,8 @@
     liveStatus.textContent = 'Starting…';
     liveTextEl.textContent = '';
     liveLogEl.replaceChildren();
+    livePanel.classList.remove('show-log');
+    updateLiveLogToggle();
     hideLiveConfirm();
     $('liveScroll').scrollTop = 0;
   }
@@ -626,6 +633,11 @@
     stopLiveLocal();
     invoke('live_stop').catch(error => { $('actionHint').textContent = errorText(error); });
   });
+  liveLogToggle.addEventListener('click', () => {
+    const open = livePanel.classList.toggle('show-log');
+    updateLiveLogToggle();
+    if (open) $('liveScroll').scrollTop = $('liveScroll').scrollHeight;
+  });
 
   $('liveCopyButton').addEventListener('click', async () => {
     const button = $('liveCopyButton');
@@ -693,6 +705,8 @@
     } else if (payload.kind === 'ended') {
       const error = liveError;
       const wasActive = Boolean(live);
+      const wasVoice = liveVoice;
+      const finished = wasActive && !error && wasVoice ? liveText : '';
       const unanswered = wasActive && error && !liveVoice && !liveWorked ? typedRequest : '';
       // A failed plan request is not sent again elsewhere: another server may bill separately.
       const retry = planOn ? '' : unanswered;
@@ -708,6 +722,20 @@
         $('questionError').textContent = error;
         $('questionError').hidden = false;
         if (unanswered && !question.value.trim()) { question.value = unanswered; updateQuestion(); $('questionError').textContent = error; $('questionError').hidden = false; }
+      }
+      if (wasActive && !error && wasVoice) {
+        // Live ended without an error: keep its last reply visible in the panel.
+        if (finished) {
+          answerText = truncateTo(finished, MAX_ANSWER);
+          answer.textContent = answerText;
+          $('answerKind').textContent = 'Plain text';
+          setMode('answer');
+          updateControls();
+        } else {
+          showEmpty('Done', 'Live finished and stopped listening.');
+        }
+        $('actionHint').textContent = DEFAULT_HINT;
+        return;
       }
       $('actionHint').textContent = wasActive && error ? 'Live stopped' : DEFAULT_HINT;
     }
@@ -805,6 +833,8 @@
     const length = charCount(question.value);
     $('questionCount').textContent = length.toLocaleString() + ' / 20,000';
     $('questionCount').classList.toggle('over', length > MAX_QUESTION);
+    question.style.height = 'auto';
+    question.style.height = Math.min(Math.max(question.scrollHeight, 40), 120) + 'px';
     askButton.disabled = live
       ? (live !== 'active' || !question.value.trim())
       : (Boolean(activeRequest) || !question.value.trim());
@@ -1212,6 +1242,10 @@
 
   listen('assistant-focus-ask', () => reveal(true)).catch(error => {
     $('questionError').textContent = 'The Ask shortcut listener is unavailable: ' + errorText(error);
+    $('questionError').hidden = false;
+  });
+  listen('assistant-toggle-live', () => toggleLive()).catch(error => {
+    $('questionError').textContent = 'The Live shortcut listener is unavailable: ' + errorText(error);
     $('questionError').hidden = false;
   });
   listen('assistant-visibility', ({ payload }) => {

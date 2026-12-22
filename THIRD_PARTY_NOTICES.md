@@ -37,6 +37,34 @@ on Hugging Face (MIT), pinned to one commit and checked by SHA-256.
   `7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445`
 - Build recipe: [`scripts/build-whisper.sh`](scripts/build-whisper.sh)
 
+## Parakeet (downloaded on request, not bundled)
+
+Settings → Transcription can download Parakeet. None of these files are part of
+Caprec or its repository; each is fetched from sherpa-onnx's official GitHub
+releases only when the user presses Download, and pinned by size and SHA-256 in
+[`src/parakeet.rs`](src/parakeet.rs).
+
+| File | License |
+|---|---|
+| sherpa-onnx 2.0.4 shared build (`sherpa-onnx-vad-with-offline-asr` and its `libonnxruntime`), macOS universal2 or Linux x64 | [Apache-2.0](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/LICENSE) (bundles [ONNX Runtime](https://github.com/microsoft/onnxruntime), MIT) |
+| Parakeet TDT 0.6B v3, int8 sherpa-onnx export, by NVIDIA | [CC-BY-4.0](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (weights), Apache-2.0 (sherpa-onnx packaging) |
+| Silero VAD v5 | [MIT](https://github.com/snakers4/silero-vad/blob/master/LICENSE) |
+
+Attribution for the model, as CC-BY-4.0 asks: "parakeet-tdt-0.6b-v3" by NVIDIA,
+licensed under CC-BY-4.0, used unchanged in sherpa-onnx's int8 ONNX export.
+
+## Supertonic 3 (downloaded on request, not bundled)
+
+Settings → Read aloud can download local speech (Supertonic 3). None of these
+files are part of Caprec or its repository; both archives are fetched from
+sherpa-onnx's official GitHub releases only when the user presses Download, and
+pinned by size and SHA-256 in [`src/local_tts.rs`](src/local_tts.rs).
+
+| File | License |
+|---|---|
+| sherpa-onnx 2.0.4 shared build (`sherpa-onnx-offline-tts` and its `libonnxruntime`), macOS universal2 or Linux x64 | [Apache-2.0](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/LICENSE) (bundles [ONNX Runtime](https://github.com/microsoft/onnxruntime), MIT) |
+| Supertonic 3 int8 ONNX model, `sherpa-onnx-supertonic-3-tts-int8-2026-05-11`, by Supertone | [OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) (model), MIT (sherpa-onnx packaging) |
+
 ## MediaPipe Tasks Vision 0.10.14
 
 The bundled JavaScript and WebAssembly files from `@mediapipe/tasks-vision`
@@ -100,6 +128,40 @@ locally, acting on controls by id) are adapted from Opensky, an open-source desk
 
 ```
 MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Skyfall
+
+Caprec's instant Live commands (`src/instant.rs`: the phrase grammar, the browser shortcut table,
+the site search templates and the "open the apps, give the rest to the model" split) are adapted
+from Skyfall's instant layer, and the choice of Parakeet behind Silero VAD for offline speech comes
+from Skyfall's speech benchmark.
+
+- Project: <https://github.com/PycKamil/skyfall>
+- License: MIT
+
+```
+MIT License
+
+Copyright (c) 2026 Kamil Pyć
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

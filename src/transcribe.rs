@@ -5,6 +5,9 @@
 //! On macOS `whisper-cli` ships inside the app (scripts/build-whisper.sh) and Settings downloads a
 //! model from the list below into Caprec's support folder. On Linux, install whisper.cpp. Without a
 //! model, recordings can still be transcribed by the speech-to-text server, as plain text.
+//!
+//! The same list offers Parakeet (src/parakeet.rs), which brings its own program on macOS and on
+//! Linux; when the chosen "model" is a Parakeet install, it transcribes instead of whisper.cpp.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -52,11 +55,11 @@ pub fn program(s: &Settings) -> Result<PathBuf, String> {
         .ok_or_else(|| "whisper.cpp is missing: reinstall Caprec, or install whisper-cpp (it provides whisper-cli) and set its path in Settings > Transcription > Advanced".into())
 }
 
-/// The model file, checked.
+/// The model file (or Parakeet install), checked.
 fn model(s: &Settings) -> Result<PathBuf, String> {
-    if !is_set(s) { return Err("download a Whisper model in Settings > Transcription".into()) }
+    if !is_set(s) { return Err("download a Whisper or Parakeet model in Settings > Transcription".into()) }
     let m = expand(&s.whisper_model);
-    if m.is_file() { Ok(m) } else { Err(format!("the Whisper model {} is missing", m.display())) }
+    if m.is_file() || crate::parakeet::is_install(&m) { Ok(m) } else { Err(format!("the speech model {} is missing", m.display())) }
 }
 
 /// "auto" or a language code (en, fr, …); anything else is treated as "auto".
@@ -83,7 +86,11 @@ fn work_dir(what: &str) -> Result<PathBuf, String> {
 
 /// Run whisper.cpp on a 16 kHz mono WAV; `out` is the path of its output files without extension.
 fn run(s: &Settings, wav: &Path, out: &Path, srt: bool) -> Result<String, String> {
-    let (bin, model) = (program(s)?, model(s)?);
+    let model = model(s)?;
+    if crate::parakeet::is_install(&model) {
+        return crate::parakeet::run(&model, wav, out, srt).map(|text| tidy(&text));
+    }
+    let bin = program(s)?;
     let o = Command::new(&bin).args(args(&model, &language(s), wav, out, srt))
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output()
         .map_err(|e| format!("could not run {}: {e}", bin.display()))?;
@@ -167,8 +174,9 @@ fn transcribe_in(s: &Settings, video: &Path, tracks: usize, dir: &Path) -> Resul
 
 /// Settings' Test: load the model and transcribe a second of silence. Returns how long it took.
 pub fn self_test(s: &Settings) -> Result<String, String> {
-    let bin = program(s)?;
-    model(s)?;
+    let name = if crate::parakeet::is_install(&model(s)?) { "Parakeet".to_string() } else {
+        program(s)?.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    };
     let dir = work_dir("whisper-test")?;
     let wav = dir.join("silence.wav");
     let started = std::time::Instant::now();
@@ -176,7 +184,7 @@ pub fn self_test(s: &Settings) -> Result<String, String> {
         .or_else(|_| write_silence(&wav))
         .and_then(|_| run(s, &wav, &dir.join("test"), false));
     let _ = fs::remove_dir_all(&dir);
-    r.map(|_| format!("Works: {} ran in {:.1} s", bin.file_name().unwrap_or_default().to_string_lossy(), started.elapsed().as_secs_f64()))
+    r.map(|_| format!("Works: {name} ran in {:.1} s", started.elapsed().as_secs_f64()))
 }
 
 /// One second of 16 kHz mono silence, for an ffmpeg built without the lavfi device (Caprec's own).
@@ -237,17 +245,19 @@ fn find_model(id: &str) -> Result<&'static WhisperModel, String> {
 fn model_path(m: &WhisperModel) -> PathBuf { crate::settings::support_dir().join("whisper").join(m.file) }
 
 /// The list for Settings, with the path of each model already downloaded (whole: right size).
+/// Parakeet comes first where it runs.
 pub fn model_list() -> Vec<serde_json::Value> {
-    MODELS.iter().map(|m| {
+    crate::parakeet::list_entry().into_iter().chain(MODELS.iter().map(|m| {
         let p = model_path(m);
         let have = p.metadata().is_ok_and(|d| d.is_file() && d.len() == m.size);
         serde_json::json!({ "model": m, "path": have.then(|| p.to_string_lossy().into_owned()) })
-    }).collect()
+    })).collect()
 }
 
 pub fn cancel_download() { CANCEL.store(true, Ordering::SeqCst) }
 
 pub fn delete_model(id: &str) -> Result<(), String> {
+    if id == crate::parakeet::ID { return crate::parakeet::delete() }
     match fs::remove_file(model_path(find_model(id)?)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -257,13 +267,17 @@ pub fn delete_model(id: &str) -> Result<(), String> {
 /// Download a model from the list, reporting (bytes so far, total). One at a time; a cancelled or
 /// failed download leaves nothing behind. Returns the model's path.
 pub fn download_model(id: &str, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
-    let m = find_model(id)?;
+    let parakeet = id == crate::parakeet::ID;
+    let m = if parakeet { None } else { Some(find_model(id)?) };
     if DOWNLOADING.swap(true, Ordering::SeqCst) { return Err("Another model is downloading".into()) }
-    let r = crate::settings::private_tmp_file("whisper-model", ".part").and_then(|tmp| {
-        let r = fetch(m, &tmp, &mut progress);
-        if r.is_err() { let _ = fs::remove_file(&tmp); }
-        r
-    });
+    let r = match m {
+        None => crate::parakeet::install(&CANCEL, &mut progress),
+        Some(m) => crate::settings::private_tmp_file("whisper-model", ".part").and_then(|tmp| {
+            let r = fetch(m, &tmp, &mut progress);
+            if r.is_err() { let _ = fs::remove_file(&tmp); }
+            r
+        }),
+    };
     // Reset at the end, not the start: a Cancel pressed before the download began still counts.
     CANCEL.store(false, Ordering::SeqCst);
     DOWNLOADING.store(false, Ordering::SeqCst);
@@ -277,6 +291,9 @@ pub fn clean_partial_downloads() {
         let name = e.file_name();
         let name = name.to_string_lossy();
         if name.starts_with("whisper-model-") && name.ends_with(".part") { let _ = fs::remove_file(e.path()); }
+        // An unfinished Parakeet or Supertonic install is a folder.
+        if (name.starts_with("parakeet-") || name.starts_with("supertonic-tts-")) && e.path().is_dir() { let _ = fs::remove_dir_all(e.path()); }
+        if name.starts_with("supertonic-tts-out-") { let _ = fs::remove_file(e.path()); }
     }
 }
 
@@ -291,42 +308,55 @@ fn redirect_ok(location: &str) -> bool {
         && (host == "huggingface.co" || host.ends_with(".huggingface.co") || host.ends_with(".hf.co"))
 }
 
-/// True when `len` bytes hashing to `sha256_hex` are exactly the model's file.
-fn is_model(m: &WhisperModel, len: u64, sha256_hex: &str) -> bool { len == m.size && sha256_hex == m.sha256 }
-
-fn fetch(m: &WhisperModel, tmp: &Path, progress: &mut impl FnMut(u64, u64)) -> Result<PathBuf, String> {
+/// Download `url` into the new file `tmp`, following one redirect that `redirect_ok` accepts, and
+/// keep it only when it is exactly `size` bytes with this SHA-256. Reports bytes so far.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fetch_pinned(url: &str, size: u64, sha256: &str, tmp: &Path, redirect_ok: fn(&str) -> bool, source: &str,
+    cancel: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
-    let dir = crate::settings::private_dir("whisper")?;
     let agent: ureq::Agent = ureq::Agent::config_builder().https_only(true).http_status_as_error(false).max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(60))).build().into();
-    let net = |e: ureq::Error| format!("Could not reach Hugging Face: {e}");
-    let mut resp = agent.get(format!("{HF_REPO}{}", m.file)).call().map_err(net)?;
+    let net = |e: ureq::Error| format!("Could not reach {source}: {e}");
+    let mut resp = agent.get(url).call().map_err(net)?;
     if resp.status().is_redirection() {
         let to = resp.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-        if !redirect_ok(&to) { return Err("Hugging Face sent the download somewhere unexpected; nothing was saved".into()) }
+        if !redirect_ok(&to) { return Err(format!("{source} sent the download somewhere unexpected; nothing was saved")) }
         resp = agent.get(&to).call().map_err(net)?;
     }
-    if resp.status() != 200 { return Err(format!("Hugging Face answered {}", resp.status())) }
+    if resp.status() != 200 { return Err(format!("{source} answered {}", resp.status())) }
     let length = resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-    if length.is_some_and(|l| l != m.size) { return Err("The download is not the expected size; nothing was saved".into()) }
+    if length.is_some_and(|l| l != size) { return Err("The download is not the expected size; nothing was saved".into()) }
 
     let mut body = resp.into_body().into_reader();
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(tmp).map_err(|e| e.to_string())?;
     let (mut hash, mut buf, mut done, mut shown) = (Sha256::new(), vec![0u8; 1 << 18], 0u64, 0u64);
-    progress(0, m.size);
+    progress(0);
     loop {
-        if CANCEL.load(Ordering::SeqCst) { return Err(CANCELLED.into()) }
+        if cancel.load(Ordering::SeqCst) { return Err(CANCELLED.into()) }
         let n = body.read(&mut buf).map_err(|e| format!("The download stopped: {e}"))?;
         if n == 0 { break }
         done += n as u64;
-        if done > m.size { return Err("The download is larger than expected; nothing was saved".into()) }
+        if done > size { return Err("The download is larger than expected; nothing was saved".into()) }
         hash.update(&buf[..n]);
         file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        if done - shown >= m.size / 100 { progress(done, m.size); shown = done; }
+        if done - shown >= size / 100 { progress(done); shown = done; }
     }
     file.sync_all().map_err(|e| e.to_string())?;
     let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if !is_model(m, done, &hex) { return Err("The download did not match the official model (checksum); nothing was saved".into()) }
+    if !matches_pin(done, &hex, size, sha256) { return Err("The download did not match the official file (checksum); nothing was saved".into()) }
+    Ok(())
+}
+
+fn matches_pin(len: u64, sha256_hex: &str, size: u64, sha256: &str) -> bool { len == size && sha256_hex == sha256 }
+
+/// True when `len` bytes hashing to `sha256_hex` are exactly the model's file.
+#[cfg(test)]
+fn is_model(m: &WhisperModel, len: u64, sha256_hex: &str) -> bool { matches_pin(len, sha256_hex, m.size, m.sha256) }
+
+fn fetch(m: &WhisperModel, tmp: &Path, progress: &mut impl FnMut(u64, u64)) -> Result<PathBuf, String> {
+    let dir = crate::settings::private_dir("whisper")?;
+    let size = m.size;
+    fetch_pinned(&format!("{HF_REPO}{}", m.file), m.size, m.sha256, tmp, redirect_ok, "Hugging Face", &CANCEL, &mut |done| progress(done, size))?;
     let dest = dir.join(m.file);
     fs::rename(tmp, &dest).map_err(|e| e.to_string())?;
     progress(m.size, m.size);
@@ -413,8 +443,12 @@ mod tests {
         assert_eq!(model_path(tiny), crate::settings::support_dir().join("whisper/ggml-tiny.bin"));
         assert!(find_model("../secrets").is_err() && find_model("").is_err());
         assert!(delete_model("../../settings").is_err(), "only files from the list can be deleted");
-        let json = serde_json::to_string(&model_list()[0]).unwrap();
+        let list = model_list();
+        let json = serde_json::to_string(&list[usize::from(crate::parakeet::supported())]).unwrap();
         assert!(json.contains("\"size\":77691713") && !json.contains("sha256") && !json.contains("\"file\""), "{json}");
+        let first = serde_json::to_string(&list[0]).unwrap();
+        assert_eq!(first.contains(crate::parakeet::ID), crate::parakeet::supported(), "Parakeet leads the list where it runs");
+        assert_eq!(list.len(), MODELS.len() + usize::from(crate::parakeet::supported()));
     }
 
     #[test]
@@ -458,13 +492,13 @@ mod tests {
         println!("{}", p.display());
     }
 
-    /// Live, with whisper.cpp installed and a model, and optionally a 16 kHz WAV to transcribe:
+    /// Live, with whisper.cpp installed and a model (or a Parakeet install folder), and optionally a 16 kHz WAV to transcribe:
     /// `CAPREC_WHISPER_MODEL=~/models/ggml-base.en.bin CAPREC_WHISPER_WAV=… cargo test -- --ignored live_whisper`
     #[test]
     #[ignore]
     fn live_whisper() {
         let s = Settings { whisper_model: env::var("CAPREC_WHISPER_MODEL").expect("CAPREC_WHISPER_MODEL"), ..Default::default() };
-        println!("{}", program(&s).unwrap().display());
+        if !crate::parakeet::is_install(&model(&s).unwrap()) { println!("{}", program(&s).unwrap().display()) }
         println!("{}", self_test(&s).unwrap());
         if let Ok(wav) = env::var("CAPREC_WHISPER_WAV") { println!("{}", wav_to_text(&s, Path::new(&wav)).unwrap()) }
     }

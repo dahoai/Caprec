@@ -78,6 +78,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     }
     menu.append(&item(app, "assistant", "Assistant", true, Some(&s.hotkey_assistant))?)?;
     menu.append(&item(app, "assistant_ask", "Ask about the current screen", true, Some(&s.hotkey_assistant_ask))?)?;
+    menu.append(&item(app, "live", "Start / stop Live control", true, Some(&s.hotkey_live))?)?;
     menu.append(&sep()?)?;
     menu.append(&item(app, "dictate", "Dictate (hold or tap)", true, Some(&s.hotkey_dictate))?)?;
     menu.append(&item(app, "speak", "Read selection aloud", true, Some(&s.hotkey_speak))?)?;
@@ -216,7 +217,7 @@ pub fn open_settings(app: &AppHandle) {
 // ---------- floating assistant ----------
 
 const ASSISTANT_W: f64 = 440.0;
-const ASSISTANT_H: f64 = 600.0;
+const ASSISTANT_H: f64 = 480.0;
 const ASSISTANT_STEP: f64 = 40.0;
 static ASSISTANT_PLACED: AtomicBool = AtomicBool::new(false);
 
@@ -239,7 +240,7 @@ pub fn create_assistant(app: &AppHandle) {
         .decorations(false).transparent(true).shadow(false).resizable(true).accept_first_mouse(true)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true)
         .content_protected(true).visible(false)
-        .inner_size(ASSISTANT_W, ASSISTANT_H).min_inner_size(360.0, 400.0);
+        .inner_size(ASSISTANT_W, ASSISTANT_H).min_inner_size(360.0, 300.0);
     #[cfg(target_os = "macos")]
     let builder = native_glass_script(builder);
     match builder.build() {
@@ -344,6 +345,12 @@ pub fn focus_assistant(app: &AppHandle) {
 pub fn show_assistant_ask(app: &AppHandle) {
     show_assistant(app);
     if let Some(w) = app.get_webview_window("assistant") { let _ = w.emit("assistant-focus-ask", ()); }
+}
+
+/// The Live shortcut: open the Assistant if needed and let it start or stop Live.
+pub fn toggle_live(app: &AppHandle) {
+    show_assistant(app);
+    if let Some(w) = app.get_webview_window("assistant") { let _ = w.emit("assistant-toggle-live", ()); }
 }
 
 pub fn move_assistant(app: &AppHandle, dx: f64, dy: f64) {

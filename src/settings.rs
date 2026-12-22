@@ -71,6 +71,9 @@ pub struct Settings {
     pub tts_url: String,
     pub tts_model: String,
     pub tts_voice: String,
+    pub tts_local: bool,        // read aloud with Supertonic 3 on this computer
+    pub tts_voice_local: String, // Supertonic voice: "F1"–"F5" | "M1"–"M5"
+    pub tts_lang_local: String,  // Supertonic language code, e.g. "fr"; empty = detect from the text
     pub hotkey_speak: String, // read the selected text aloud
     // Ask AI about a screenshot: any OpenAI-compatible chat server with a vision model (OpenAI,
     // Anthropic, Gemini, OpenRouter, Ollama…). Empty URL = use the clean-up chat server above.
@@ -79,12 +82,15 @@ pub struct Settings {
     pub ask_model: String,
     pub ask_extra: String, // JSON object added to each request, like llm_extra
     pub hotkey_ask: String, // select a region and ask about it
-    // Live control: an OpenAI Responses API model that acts step by step (default gpt-6.3-astra at
+    // Live control: an OpenAI Responses API model that acts step by step (default models::LIVE at
     // https://api.openai.com/v1 when empty); its key is "live_api_key" in secrets.json.
     pub live_url: String,
     pub live_model: String,
     // Keep notes and recent requests between Live sessions (live-memory.json, this Mac only).
     pub live_memory: bool,
+    pub live_log: bool, // keep a debug log of what Live saw and did
+    pub live_speak: bool, // Live reads its replies aloud with the text-to-speech server
+    pub live_pause: f64,  // seconds of quiet before Live treats a spoken request as finished
     // Floating assistant: show/hide, ask about the active display, and move the window.
     pub hotkey_assistant: String,
     pub hotkey_assistant_ask: String,
@@ -92,6 +98,7 @@ pub struct Settings {
     pub hotkey_assistant_down: String,
     pub hotkey_assistant_left: String,
     pub hotkey_assistant_right: String,
+    pub hotkey_live: String, // start / stop voice Live control
     // Offline transcription with whisper.cpp: recordings in the gallery, and dictation when no
     // speech-to-text server is set. Empty binary = look for whisper-cli.
     pub whisper_bin: String,
@@ -174,12 +181,15 @@ impl Default for Settings {
             tts_url: String::new(),
             tts_model: String::new(),
             tts_voice: String::new(),
+            tts_local: false,
+            tts_voice_local: "F1".into(),
+            tts_lang_local: String::new(),
             hotkey_speak: "Alt+Shift+R".into(),
             ai_url: "https://api.openai.com/v1".into(),
-            ai_model: "gpt-5.4-mini".into(),
-            ai_live_model: "gpt-6.3-astra".into(),
-            ai_stt_model: "gpt-4o-mini-transcribe".into(),
-            ai_tts_model: "gpt-4o-mini-tts".into(),
+            ai_model: crate::models::CHAT.into(),
+            ai_live_model: crate::models::LIVE.into(),
+            ai_stt_model: crate::models::STT.into(),
+            ai_tts_model: crate::models::TTS.into(),
             speech_on_mac: false,
             chatgpt_plan: false,
             chatgpt_model: String::new(),
@@ -192,12 +202,16 @@ impl Default for Settings {
             live_url: String::new(),
             live_model: String::new(),
             live_memory: true,
+            live_log: true,
+            live_speak: false,
+            live_pause: 2.0,
             hotkey_assistant: format!("{assistant_mod}+Backslash"),
             hotkey_assistant_ask: format!("{assistant_mod}+Enter"),
             hotkey_assistant_up: format!("{assistant_mod}+ArrowUp"),
             hotkey_assistant_down: format!("{assistant_mod}+ArrowDown"),
             hotkey_assistant_left: format!("{assistant_mod}+ArrowLeft"),
             hotkey_assistant_right: format!("{assistant_mod}+ArrowRight"),
+            hotkey_live: "Alt+L".into(),
             whisper_bin: String::new(),
             whisper_model: String::new(),
             whisper_language: "auto".into(),
@@ -296,6 +310,10 @@ pub fn load() -> Settings {
     if s.live_model.starts_with("gpt-realtime") {
         s.live_model.clear();
     }
+    // Local read aloud moved from Pocket TTS voices to Supertonic's F1–F5 / M1–M5.
+    if !crate::local_tts::known_voice(&s.tts_voice_local) {
+        s.tts_voice_local = "F1".into();
+    }
     if let Some(folded) = migrate_to_one_provider(&mut s, secret, |name, value| { let _ = set_secret(name, value); })
         && save(&s).is_ok()
     {
@@ -324,7 +342,7 @@ pub struct Endpoint {
 }
 
 /// The URL is on this computer, where a server may need no key.
-fn on_this_computer(url: &str) -> bool {
+pub fn on_this_computer(url: &str) -> bool {
     url::Url::parse(url.trim()).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase))
         .is_some_and(|h| h == "localhost" || h == "[::1]" || h.starts_with("127."))
 }
@@ -351,7 +369,7 @@ impl Settings {
         }
         if self.chatgpt_plan && matches!(job, Job::Ask | Job::Clean | Job::Live) {
             let model = if job == Job::Live { &self.chatgpt_live_model } else { &self.chatgpt_model };
-            let model = if model.trim().is_empty() { crate::chatgpt::MODEL_DEFAULT } else { model.trim() };
+            let model = if model.trim().is_empty() { crate::models::LIVE } else { model.trim() };
             return Some(Endpoint { url: crate::chatgpt::API.into(), model: model.into(), key: None, extra: String::new(), provider: String::new(), plan: true });
         }
         let shared = self.ai_url.trim();

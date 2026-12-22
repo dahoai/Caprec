@@ -22,7 +22,7 @@ static FETCHING: AtomicBool = AtomicBool::new(false);
 pub fn on_shortcut(app: &AppHandle) {
     if stop() { return }
     let s = app.state::<AppState>().settings();
-    if s.endpoint(crate::settings::Job::Tts).is_none() {
+    if !s.tts_local && s.endpoint(crate::settings::Job::Tts).is_none() {
         notify("Read aloud needs an AI provider: add your API key in Settings → AI");
         crate::ui::open_settings(app);
         return;
@@ -36,37 +36,109 @@ pub fn on_shortcut(app: &AppHandle) {
     });
 }
 
-/// Stop what is playing; true if something was.
+/// Set by `stop()`: ends the sentence in flight and the ones still to be fetched.
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Stop what is playing or still being fetched; true if something was.
 pub fn stop() -> bool {
+    CANCEL.store(true, Ordering::SeqCst);
     let Some(mut c) = PLAYER.lock().unwrap().take() else { return false };
     let _ = c.kill();
     let _ = c.wait();
     true
 }
 
+/// Something is being fetched or played right now.
+pub fn busy() -> bool {
+    FETCHING.load(Ordering::SeqCst) || PLAYER.lock().unwrap().is_some()
+}
+
+/// Speak in the background (Live's replies). The microphone only hears "stop" while `busy()`.
+pub fn say_in_background(s: Settings, text: String) {
+    stop(); // a newer reply replaces one still being read
+    FETCHING.store(true, Ordering::SeqCst);
+    thread::spawn(move || {
+        let result = say(&s, &text);
+        FETCHING.store(false, Ordering::SeqCst);
+        if let Err(e) = result { notify(&format!("Live could not speak: {e}")) }
+    });
+}
+
+/// Wake an idle speech server so the first reply is not the slow one (a cold edge-tts took 3.4 s).
+pub fn warm_up(s: Settings) {
+    if s.tts_local { return }
+    thread::spawn(move || { let _ = synthesize(&s, "Ready."); });
+}
+
+/// Sentences to speak one by one, so the first can play while the rest are still being made.
+fn sentences(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        cur.push(c);
+        let end = matches!(c, '.' | '!' | '?' | '\n') && chars.peek().is_none_or(|n| n.is_whitespace());
+        // Very short pieces ("Ok.", "1.") sound choppy alone: they join the next sentence.
+        if end && cur.trim().chars().count() >= 25 {
+            out.push(std::mem::take(&mut cur).trim().to_string());
+        }
+    }
+    if !cur.trim().is_empty() { out.push(cur.trim().to_string()) }
+    out
+}
+
 /// Speak `text` with the server in Settings, and wait until it has finished (or was stopped).
+/// The next sentence is fetched while the current one plays.
 pub fn say(s: &Settings, text: &str) -> Result<(), String> {
     let input: String = text.chars().take(MAX_CHARS).collect();
     if input.len() < text.len() { notify("Read aloud: only the first 4,096 characters are read") }
-    let audio = synthesize(s, &input)?;
-    let file = crate::settings::private_tmp_file("speech", ".mp3")?;
-    fs::write(&file, audio).map_err(|e| e.to_string())?;
-    stop();
-    let child = sys::player(&file).map_err(|e| format!("could not play the speech: {e}"))?;
-    *PLAYER.lock().unwrap() = Some(child);
-    loop {
-        thread::sleep(Duration::from_millis(100));
-        let mut g = PLAYER.lock().unwrap();
-        let Some(c) = g.as_mut() else { break }; // stopped
-        if matches!(c.try_wait(), Ok(None)) { continue }
-        g.take();
-        break;
+    CANCEL.store(false, Ordering::SeqCst);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<std::path::PathBuf, String>>(1);
+    let settings = s.clone();
+    let producer = thread::spawn(move || {
+        for part in sentences(&input) {
+            if CANCEL.load(Ordering::SeqCst) { break }
+            let file = synthesize(&settings, &part).and_then(|(audio, ext)| {
+                let file = crate::settings::private_tmp_file("speech", &format!(".{ext}"))?;
+                fs::write(&file, audio).map_err(|e| e.to_string())?;
+                Ok(file)
+            });
+            let failed = file.is_err();
+            if tx.send(file).is_err() || failed { break }
+        }
+    });
+    let mut result = Ok(());
+    for file in rx {
+        let file = match file { Ok(f) => f, Err(e) => { result = Err(e); break } };
+        if !CANCEL.load(Ordering::SeqCst) {
+            match sys::player(&file) {
+                Ok(child) => {
+                    *PLAYER.lock().unwrap() = Some(child);
+                    loop {
+                        thread::sleep(Duration::from_millis(50));
+                        let mut g = PLAYER.lock().unwrap();
+                        let Some(c) = g.as_mut() else { break }; // stopped
+                        if matches!(c.try_wait(), Ok(None)) { continue }
+                        g.take();
+                        break;
+                    }
+                }
+                Err(e) => result = Err(format!("could not play the speech: {e}")),
+            }
+        }
+        let _ = fs::remove_file(&file);
+        if result.is_err() || CANCEL.load(Ordering::SeqCst) { break }
     }
-    let _ = fs::remove_file(&file);
-    Ok(())
+    CANCEL.store(true, Ordering::SeqCst); // let the producer end if we left early
+    let _ = producer.join();
+    result
 }
 
-fn synthesize(s: &Settings, input: &str) -> Result<Vec<u8>, String> {
+/// Audio bytes and the file extension the player should see.
+fn synthesize(s: &Settings, input: &str) -> Result<(Vec<u8>, &'static str), String> {
+    if s.tts_local {
+        return crate::local_tts::synthesize(input, &s.tts_voice_local, &s.tts_lang_local).map(|wav| (wav, "wav"));
+    }
     let e = s.endpoint(crate::settings::Job::Tts).ok_or("Read aloud needs an AI provider: Settings → AI")?;
     crate::network::validate_speech_url(&e.url)?;
     let mut body = serde_json::json!({ "model": e.model, "input": input, "response_format": "mp3" });
@@ -84,11 +156,18 @@ fn synthesize(s: &Settings, input: &str) -> Result<Vec<u8>, String> {
     if status != 200 { return Err(server_error(status, &body.read_to_string().unwrap_or_default())) }
     let audio = body.with_config().limit(50 << 20).read_to_vec().map_err(|e| e.to_string())?;
     if audio.is_empty() { return Err("the server sent no audio".into()) }
-    Ok(audio)
+    Ok((audio, "mp3"))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sentences_split_and_short_ones_join() {
+        let t = "Ok. I opened Notes and wrote hello for you. Anything else I can do? Version 1.5 works.";
+        assert_eq!(super::sentences(t), ["Ok. I opened Notes and wrote hello for you.", "Anything else I can do? Version 1.5 works."]);
+        assert_eq!(super::sentences("Hi"), ["Hi"]);
+    }
+
     /// Live: `CAPREC_TTS_URL=http://localhost:5051/v1 CAPREC_TTS_KEY=… cargo test -- --ignored live_tts`
     #[test]
     #[ignore]

@@ -1,6 +1,7 @@
 //! Desktop actions for Live control: validates model tool calls, maps normalized 0–1000
 //! screen coordinates onto the active display, and injects mouse and keyboard input.
 //!
+//! The tool schema and action set are adapted from Opensky (MIT, see THIRD_PARTY_NOTICES.md).
 //! macOS uses Quartz `CGEvent` directly (Accessibility permission); Linux uses `xdotool`.
 
 use std::collections::HashMap;
@@ -510,6 +511,9 @@ pub fn arm_takeover() { platform::arm_takeover() }
 /// True when physical input or pointer movement happened since `arm_takeover`.
 pub fn took_over() -> bool { platform::took_over() }
 
+/// The pointer's position in screen points, when the platform reports it.
+pub fn cursor() -> Option<(f64, f64)> { platform::cursor() }
+
 /// Tell the input layer the pixel density of the display Live acts on (Linux only; macOS events
 /// use points already).
 pub fn set_pixel_scale(scale: f64) {
@@ -521,6 +525,22 @@ pub fn set_pixel_scale(scale: f64) {
 
 /// The process id of the app in front. AppKit call: run it on the main thread on macOS.
 pub fn front_pid() -> Option<i32> { platform::front_pid() }
+
+/// The app in front: its bundle id on macOS, its window class on Linux (X11). For instant commands.
+pub fn front_app() -> Option<String> { platform::front_app() }
+
+/// True when `name` opens as is: one of Live's known names, or an installed app with exactly that name.
+pub fn can_open(name: &str) -> bool {
+    let Some(normalized) = normalize_open(name) else { return false };
+    // Every canonical name open_app resolves on its own (folders and built-in aliases), plus
+    // any alias spelled differently from its canonical name.
+    if normalized != name.trim() || matches!(normalized.as_str(),
+        "desktop" | "downloads" | "documents" | "pictures" | "videos" | "calendar" | "mail" | "calculator"
+        | "notes" | "files" | "browser" | "settings" | "music" | "camera" | "spotify" | "chrome" | "slack" | "textedit") {
+        return true;
+    }
+    platform::find_apps(name).is_ok_and(|apps| apps.iter().any(|app| app.eq_ignore_ascii_case(name.trim())))
+}
 
 /// Only links that open a page or an email draft. Other schemes can start apps or change
 /// settings (`x-apple.systempreferences:`, `file:`, custom app links), so they are refused.
@@ -768,6 +788,8 @@ mod platform {
     pub(super) fn input_blocked() -> Option<String> {
         block_reason(unsafe { IsSecureEventInputEnabled() }, frontmost_bundle_id().as_deref())
     }
+
+    pub(super) fn front_app() -> Option<String> { frontmost_bundle_id() }
 
     fn block_reason(secure_input: bool, front_bundle: Option<&str>) -> Option<String> {
         if secure_input {
@@ -1222,6 +1244,10 @@ mod platform {
 
     pub(super) fn front_pid() -> Option<i32> { None }
 
+    pub(super) fn front_app() -> Option<String> {
+        run(&["getactivewindow", "getwindowclassname"]).ok().filter(|class| !class.is_empty())
+    }
+
     pub(super) fn input_blocked() -> Option<String> {
         // The window class, not the title: GNOME Terminal's title is just "user@host: ~".
         let class = run(&["getactivewindow", "getwindowclassname"]).ok()?.to_ascii_lowercase();
@@ -1536,6 +1562,11 @@ mod tests {
         assert_eq!(normalize_open("Safari.APP").as_deref(), Some("browser"));
         assert_eq!(normalize_open("é.app").as_deref(), Some("é"));
         assert!(normalize_open("/Users/x/Downloads/evil.app/").is_none());
+        // Instant "open ..." accepts every built-in alias, not only names installed as such.
+        for name in ["chrome", "files", "settings", "browser", "camera", "google chrome", "safari", "desktop", "notes", "textedit"] {
+            assert!(can_open(name), "{name}");
+        }
+        assert!(!can_open("open the pod bay doors"));
     }
 
     /// Enter sends a typed request on key down; its key up comes once the request is running.

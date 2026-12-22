@@ -83,8 +83,11 @@ Core capture, annotation, and gallery features run entirely on your computer. Op
 ### Dictation, transcription, and speech
 
 - **Dictation (`⌥D`)** — hold to talk, or tap to start and tap again to stop. The text is pasted where you were typing (needs Accessibility; otherwise it is copied). The bundled ffmpeg records 16 kHz WAV; a speech-to-text server writes it down, and an optional chat server cleans it up (punctuation, no "um"; exact words; or your own extra instructions) before `⌘V` pastes it.
-- **Offline transcription** — *Transcribe* in the gallery writes down what is said in a recording using [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your computer and saves `<name>.txt` and `<name>.srt` beside it. The gallery shows and searches the transcript. On macOS, `whisper-cli` ships inside the app (built with Metal by `scripts/build-whisper.sh`). In Settings → Transcription, choose a model (Tiny 78 MB, Base 148 MB, Base English 148 MB, Small 488 MB, or Large v3 Turbo 574 MB) and press **Download** — it comes from the official `ggerganov/whisper.cpp` repository on Hugging Face, pinned to one commit and checked against its SHA-256, and can be removed again. **Advanced** accepts your own ggml model file or another `whisper-cli`. On Linux, install whisper.cpp (`whisper-cli` on PATH). Without Whisper, *Transcribe* sends audio to the speech-to-text server instead (plain text, up to about 13 minutes). Dictation also uses Whisper when no speech-to-text server is set.
-- **Read aloud (`⌥⇧R`)** — reads selected text aloud in any app (up to 4,096 characters); press again to stop. Caprec copies the selection with `⌘C` (needs Accessibility) and restores your previous clipboard text.
+- **Offline transcription** — *Transcribe* in the gallery writes down what is said in a recording on your computer and saves `<name>.txt` and `<name>.srt` beside it. The gallery shows and searches the transcript. Settings → Transcription offers two engines:
+  - **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** — on macOS, `whisper-cli` ships inside the app (built with Metal by `scripts/build-whisper.sh`). Choose a model (Tiny 78 MB, Base 148 MB, Base English 148 MB, Small 488 MB, or Large v3 Turbo 574 MB) and press **Download** — it comes from the official `ggerganov/whisper.cpp` repository on Hugging Face, pinned to one commit and checked against its SHA-256, and can be removed again. **Advanced** accepts your own ggml model file or another `whisper-cli`. On Linux, install whisper.cpp (`whisper-cli` on PATH).
+  - **Parakeet v3** — NVIDIA's Parakeet TDT 0.6B v3 run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with Silero VAD cutting the audio at pauses. About 560 MB, it understands 25 European languages and picks the language itself, transcribes about ten times faster than real time on an ordinary processor, and needs nothing installed (works on macOS and Linux x86-64). **Download** fetches the program, model, and voice detector from sherpa-onnx's GitHub releases, each pinned by size and SHA-256 and checked before anything is unpacked; **Delete** removes them. Press **Use** and dictation, Listen, Live's voice, and *Transcribe* all use it.
+  Without either engine, *Transcribe* sends audio to the speech-to-text server instead (plain text, up to about 13 minutes). Dictation also uses Whisper or Parakeet when no speech-to-text server is set.
+- **Read aloud (`⌥⇧R`)** — reads selected text aloud in any app (up to 4,096 characters); press again to stop. Caprec copies the selection with `⌘C` (needs Accessibility) and restores your previous clipboard text. Settings → Read aloud picks how it speaks: the AI provider's speech model, your own OpenAI-compatible speech server, or **Supertonic (local, offline)** — Supertone's small CPU-only model (about 197 MB, 31 languages, 10 voices F1–F5 / M1–M5, language detected from the text or fixed in Settings) run by sherpa-onnx, with each sentence synthesized while the previous one plays. Selecting Supertonic downloads the pinned program and model from sherpa-onnx's GitHub releases and checks them by SHA-256 first; nothing is uploaded while it speaks.
 
 ### AI features
 
@@ -92,7 +95,7 @@ Use your own OpenAI-compatible provider or ChatGPT plan for all AI features. See
 
 - **Ask AI (`⌥A`, `✦` in the editor, or *Ask AI* in the gallery)** — opens a panel beside the image with quick prompts (*What is this?*, *Explain this error*, *Summarize*, *Copy out the text*) and follow-up questions.
 - **Assistant panel (`⌘\`)** — a floating panel that stays above windows and Spaces; type a question or request and press `↵` (or `⌘↵` from anywhere). It can answer or act on your apps like Live control, without the microphone.
-- **Live control** — press **Live** in the Assistant and speak or type a request. Live reads the app in front of you, then clicks, types, scrolls, and opens apps step by step until it's done. See [Live control](#live-control) for its safeguards.
+- **Live control** — press **Live** in the Assistant (or `⌥L`) and speak or type a request. Live reads the app in front of you, then clicks, types, scrolls, and opens apps step by step until it's done; short commands like "scroll down" or "new tab" run instantly without a model call. See [Live control](#live-control) for its safeguards.
 - **Listen** — transcribes a call, meeting, or video in the Assistant, separating your microphone (*Me*) from computer sound (*Them*), and saves each conversation to a text file with a summary when you stop.
 - **ChatGPT plan** — optionally sign in with your ChatGPT account to run Assistant, Ask AI, Live, and dictation clean-up on your plan instead of an API key.
 
@@ -150,7 +153,7 @@ Linux uses the system `ffmpeg` instead of a bundled one; the `.deb` and `.rpm` d
 | Clipboard | built in | built in from Caprec's windows; `wl-clipboard` for hotkeys and the tray menu |
 | Dictation paste, read aloud selection | `xdotool` | `wtype`, `wl-clipboard` |
 | Text in images | `tesseract` | same |
-| Offline transcription | `whisper-cli` from whisper.cpp; the model downloads from Settings | same |
+| Offline transcription | Parakeet downloads from Settings with its own program (x86-64; unpacking needs `bzip2`), or `whisper-cli` from whisper.cpp with a model from Settings | same |
 | Notifications, folder picker | `notify-send`, `zenity` or `kdialog` | same |
 
 Captures go to `~/Videos/caprec` and settings to `~/.config/caprec`. Global shortcuts work on X11; on Wayland, use the tray menu or bind your compositor's shortcuts to the actions you use. GNOME and KDE on Wayland do not allow apps to record the screen without a portal, which Caprec does not use yet, so recording there needs an X11 session.
@@ -164,6 +167,7 @@ Captures go to `~/Videos/caprec` and settings to `~/.config/caprec`. Global shor
 | `⌥T` | Capture text: select a region and copy only the words in it, read on your Mac (nothing is uploaded) |
 | `⌥A` | Ask AI: select a region and ask questions about it (goes to the AI server you set up) |
 | `⌘\` | Assistant: a floating panel that asks about the current screen (`⌘↵` asks, `⌘↑↓←→` move it) |
+| `⌥L` | Start / stop Live control |
 | `⌥⇧S` | Drag a region to record (click once = whole screen). Press again to stop |
 | `⌥⇧P` | Pause / resume the recording |
 | `⌥⇧G` | Gallery |
@@ -185,7 +189,7 @@ Each job has a sensible default model that you can change under **Advanced**:
 | Speech to text | `gpt-4o-mini-transcribe` |
 | Read aloud | `gpt-4o-mini-tts` |
 
-Speech to text can run on this Mac with Whisper instead. Advanced also lets one job use a different server with its own key (for example Deepgram for speech to text, a local model for clean-up, or a self-hosted voice); such a server never receives the provider's key. Settings made before this option are folded in once: every job that used the provider's address with the same key now shares it, and the others stay as their own servers. Live needs OpenAI's Responses API.
+Settings reads your provider's own model list for the suggestions and, when your key cannot use a model, picks or suggests the closest one. Speech to text can run on this Mac with Whisper instead. Advanced also lets one job use a different server with its own key (for example Deepgram for speech to text, a local model for clean-up, or a self-hosted voice); such a server never receives the provider's key. Settings made before this option are folded in once: every job that used the provider's address with the same key now shares it, and the others stay as their own servers. Live needs OpenAI's Responses API.
 
 ### Ask AI
 
@@ -210,11 +214,14 @@ Open the Assistant (`⌘\`) and press **Live** to work by voice or text. Try req
 
 #### How Live works
 
+- **Instant commands.** Requests with one obvious meaning are done at once, without a screenshot or a model call: "scroll down", "scroll up a lot", "more", "new tab", "close tab", "next tab", "go back", "reload", "zoom in" (in a browser), "undo", "copy", "paste", "select all", "save", "find invoice", "press enter", "press cmd shift n", `type "see you at 3"`, "open Calculator", "go to bbc.co.uk", "search YouTube for lo-fi beats", a few French phrasings ("nouvel onglet", "ferme l'onglet", "défile vers le bas", "ouvre Slack"), and chains of them ("scroll down and reload"). They run through the same actions and guards as the model's (Delete still asks; terminals and password fields are still refused). "Open Notes and write a shopping list" opens Notes at once and gives the rest to the model. Anything else, a question, or a command the app in front does not have goes to the model as before.
 - For each step, Live reads the app in front through macOS Accessibility — its menus and a numbered list of buttons, fields, rows, and text with their labels and values — and takes one screenshot of that display, then sends both to the model (OpenAI `gpt-6.3-astra` through the Responses API by default).
 - On macOS 14 and later the screenshot is taken inside the app with ScreenCaptureKit (Caprec's own windows excluded, scaled to at most 2000 pixels); older macOS and Linux keep the system capture tools.
 - The model acts on controls by number, so it presses the real button or field instead of guessing pixels. It can also choose a menu by path ("Chat > Search Chat"), open an app, a web page, or a `mailto:` link, type, press shortcuts, scroll, click at a point when a control isn't listed, wait, draw temporary marks, and keep notes.
-- Live works through a request on its own (up to 60 steps), pausing if 3 steps in a row leave the screen unchanged or the same action repeats 4 times (waiting, scrolling, and key presses may repeat). It stops to ask only when a fact is missing or an action is unclear; what you asked for explicitly it does without asking again.
-- Voice goes through the speech-to-text server in Settings or Whisper on this Mac: Caprec listens for speech, sends each sentence, and "stop" or "arrête" cancels the current task.
+- Live works through a request on its own (up to 60 steps), pausing if 3 steps in a row leave the screen unchanged, the same action repeats 4 times, or two different actions keep taking turns without progress (waiting, scrolling, and key presses may repeat). It stops to ask only when a fact is missing or an action is unclear; what you asked for explicitly it does without asking again.
+- Live can find a file in your home folder by name, open it in its default app or one you name, and read a plain-text file. Each read shows a Confirm card first, because the text goes to the AI provider. Hidden files, Library, names that look like secrets, programs and scripts are refused, and symlinks leading out of your home folder are not followed.
+- Voice goes through the speech-to-text server in Settings, Whisper, or Parakeet on this Mac: Caprec listens for speech and sends each sentence once you pause (1–6 s, 2 s by default; change it under Settings → Models → Live control). Saying "stop", "arrête", or "cancel" ends Live at once: it cancels the request in progress, silences the speech, and closes the microphone. Turn on **Live speaks its replies** (off by default) and Live reads each reply aloud with the speech server from Settings → AI, sentence by sentence, while the microphone only listens for "stop".
+- **Live keeps a debug log** (on by default): what Live saw, decided, and did, per session, in `live-logs/` of Caprec's support folder, readable only by you, the newest 20 kept. Screen text is cut short and screenshots are never written.
 - Live uses the AI provider's key from Settings → AI. On macOS, allow Accessibility in System Settings → Privacy & Security → Accessibility. On Linux, Live uses `xdotool` (clicks follow the display's scale on HiDPI screens) and screenshots only, without a control list.
 
 #### Safeguards
@@ -250,15 +257,15 @@ For Cloudflare R2, create a bucket, connect a custom domain to it (Settings → 
 
 Caprec does not run a hosted backend. Captures and settings stay on your computer unless you choose to share them or configure a service. Every AI feature talks to the AI provider in Settings → AI, or to a job's own server if you set one under Advanced. With *Use my ChatGPT plan* on, the Assistant, Ask AI, Live, and clean-up requests go to OpenAI under your ChatGPT account.
 
-- Dictation sends microphone audio to the configured speech-to-text server (unless speech to text runs on this Mac with Whisper); if clean-up is on, the transcript goes there too. Read aloud sends the selected text.
+- Dictation sends microphone audio to the configured speech-to-text server (unless speech to text runs on this Mac with Whisper or Parakeet); if clean-up is on, the transcript goes there too. Read aloud sends the selected text to your speech server, unless Supertonic (local) is chosen, which runs on your computer.
 - Ask AI sends the screenshot as shown in the editor and your questions, only when you press Ask.
 - The Assistant panel works like Live on what you type, without the microphone; when it can only answer, it sends one screenshot of the display under your pointer with your question.
-- Transcribing with Whisper stays on your computer; without Whisper, a recording's audio goes to the speech-to-text server.
+- Transcribing with Whisper or Parakeet stays on your computer; without either, a recording's audio goes to the speech-to-text server.
 - Sharing uploads captures to your configured S3-compatible bucket, which must be publicly served for links to work. Use servers you trust.
 - Caprec requires HTTPS for remote endpoints; plain HTTP is allowed for localhost, and speech services may also use HTTP on a Tailscale IPv4 address (`100.64.0.0/10`).
-- Webcam background-blur files are downloaded and checksum-verified at build time, then run locally. Whisper models are downloaded only when you press **Download** in Settings, from Hugging Face (huggingface.co and its hf.co download servers), and kept only if their SHA-256 matches the official file.
-- While Live works on a request, each step sends a screenshot of the display it acts on, plus the names, labels, and values of the controls in the app in front (which can include message previews and contact names), to the configured Live server (OpenAI by default). Spoken requests go to your speech-to-text server (or stay local with Whisper); the microphone is open only while the session runs.
-- Live memory (notes you asked it to keep and a short list of recent requests with how they ended) is stored in `live-memory.json` next to your settings, readable only by you, and sent to the Live server with each request; notes are treated as data and never allow an action by themselves. Turn it off or clear it in Settings.
+- Webcam background-blur files are downloaded and checksum-verified at build time, then run locally. Whisper models are downloaded only when you press **Download** in Settings, from Hugging Face (huggingface.co and its hf.co download servers), and kept only if their SHA-256 matches the official file. Parakeet and Supertonic files are downloaded the same way from sherpa-onnx's GitHub releases and then run on your computer; nothing is uploaded.
+- While Live works on a request, each step sends a screenshot of the display it acts on, plus the names, labels, and values of the controls in the app in front (which can include message previews and contact names), to the configured Live server (OpenAI by default). Instant Live commands ("scroll down", "new tab") send nothing anywhere. Spoken requests go to your speech-to-text server (or stay local with Whisper or Parakeet); the microphone is open only while the session runs. With **Live speaks its replies** on, replies go to your speech server to be read aloud. Reading a file through Live sends its text to the AI provider after you confirm.
+- Live memory (notes you asked it to keep and a short list of recent requests with how they ended) is stored in `live-memory.json` next to your settings, readable only by you, and sent to the Live server with each request; notes are treated as data and never allow an action by themselves. Turn it off or clear it in Settings. The Live debug log, when on, stays on your computer in `live-logs/` next to your settings.
 - Live screenshots are temporary, deleted after each capture, never saved to the gallery or kept by Caprec, but the provider processes them under its own policies and may charge for usage.
 - Live can move the mouse and type with Accessibility; while it acts, Caprec's panel lets clicks pass through and gives keyboard focus back to the app in the screenshot, and Live refuses to type into Caprec's own panel. You can stop it at any time from the panel, with Esc, by moving the mouse while it acts, or by quitting Caprec.
 
@@ -320,6 +327,7 @@ For public releases, sign and notarize with your own Apple Developer ID; never s
 Some tests talk to real external services and are ignored by default. Run them with your own credentials:
 
 ```sh
+CAPREC_MODELS_URL=… CAPREC_MODELS_KEY=… cargo test -- --ignored live_models --nocapture
 CAPREC_ASK_URL=… CAPREC_ASK_MODEL=… CAPREC_ASK_KEY=… cargo test -- --ignored live_ask
 CAPREC_WHISPER_MODEL=… cargo test -- --ignored live_whisper
 CAPREC_STT_URL=… cargo test -- --ignored live_stt
@@ -334,7 +342,7 @@ Caprec is at **v0.9.1** and under active development.
 - [x] Screenshots, annotation editor, text capture, and full-screen capture
 - [x] Screen recording with microphone, system audio, webcam bubble, and click highlights
 - [x] Searchable gallery, trim, and GIF export
-- [x] Dictation, offline transcription with whisper.cpp, and read aloud
+- [x] Dictation, offline transcription with whisper.cpp and Parakeet, and read aloud with Supertonic
 - [x] Ask AI, Assistant panel, Live control, Listen, and ChatGPT plan support
 - [x] Share links to S3-compatible storage with private-details checks
 - [x] Linux support (build from source)

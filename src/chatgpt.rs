@@ -26,8 +26,6 @@ const SCOPES: &str = "openid profile email offline_access resource.invoke chatgp
 const REGISTER: &str = "dynamic_agent_client";
 const CALLBACK: &str = "/auth/callback";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
-/// Used when the account's model list cannot be read.
-pub const MODEL_DEFAULT: &str = "gpt-6.3-astra";
 const MAX_STREAM: u64 = 8_000_000;
 const SIGN_IN_AGAIN: &str = "Your ChatGPT sign-in has ended. Sign in again in Settings → AI.";
 
