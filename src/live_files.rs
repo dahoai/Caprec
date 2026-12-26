@@ -9,9 +9,11 @@ const MAX_FOUND: usize = 15;
 const MAX_READ_BYTES: u64 = 300_000;
 pub const MAX_READ_CHARS: usize = 12_000;
 
-/// Opening these would run something, not show something.
-const RUNS_CODE: &[&str] = &["app", "command", "sh", "zsh", "bash", "pkg", "dmg", "exe", "msi", "scpt", "scptd", "workflow",
-    "terminal", "tool", "bat", "cmd", "jar", "desktop", "appimage", "webloc", "inetloc", "mobileconfig", "dylib", "so"];
+/// What opens as a document. Anything else may run something: programs, installers, scripts, links, pages.
+const DOCUMENTS: &[&str] = &["txt", "md", "rtf", "pdf", "log", "csv", "tsv", "json", "yaml", "yml", "xml", "doc", "docx", "odt", "pages",
+    "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp", "key", "epub", "ics", "vcf", "eml",
+    "png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp", "psd", "ai", "sketch", "fig",
+    "mp3", "m4a", "wav", "aac", "flac", "aiff", "ogg", "mp4", "mov", "m4v", "avi", "mkv", "webm", "srt", "vtt"];
 /// Names that hold secrets.
 const SECRET_NAMES: &[&str] = &["secret", "password", "passwd", "credential", "token", "id_rsa", "id_ed25519", ".pem", ".key", ".p12",
     "keychain", "wallet", "seed", "private"];
@@ -24,9 +26,11 @@ pub fn allowed(home: &Path, path: &str) -> Result<PathBuf, String> {
     let real = expanded.canonicalize().map_err(|_| "No such file.".to_string())?;
     let inside = real.strip_prefix(&home).map_err(|_| "Only files in your home folder are allowed.".to_string())?;
     if !real.is_file() { return Err("That is not a file.".into()) }
+    // iCloud Drive lives in the Library folder, but its files are the person's own documents.
+    let icloud = inside.starts_with("Library/Mobile Documents");
     for part in inside.components() {
         let name = part.as_os_str().to_string_lossy().to_lowercase();
-        if name.starts_with('.') || name == "library" {
+        if name.starts_with('.') || (name == "library" && !icloud) {
             return Err("Hidden files and the Library folder are off limits.".into());
         }
     }
@@ -57,7 +61,7 @@ pub fn find(home: &Path, query: &str) -> Result<Vec<String>, String> {
 pub fn open(home: &Path, path: &str, app: &str) -> Result<String, String> {
     let real = allowed(home, path)?;
     let ext = extension(&real);
-    if RUNS_CODE.contains(&ext.as_str()) { return Err(format!("Not opened: .{ext} files run code.")) }
+    if !DOCUMENTS.contains(&ext.as_str()) { return Err(format!("Not opened: only documents, pictures, sound and video are, since others can run code (.{ext}).")) }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -65,10 +69,14 @@ pub fn open(home: &Path, path: &str, app: &str) -> Result<String, String> {
             return Err("Not opened: the file is executable.".into());
         }
     }
-    let app = app.trim();
+    // A name only: a path would start any bundle that was downloaded.
+    let app = match app.trim() {
+        "" => String::new(),
+        name => crate::control::normalize_open(name).ok_or("Give `app` as the name of an app, like Preview.")?,
+    };
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
-        if !app.is_empty() { c.arg("-a").arg(app); }
+        if !app.is_empty() { c.arg("-a").arg(&app); }
         c.arg("--");
         c
     } else {
@@ -122,6 +130,32 @@ mod tests {
         let link = h.join("Documents/link.txt");
         std::os::unix::fs::symlink("/etc/hosts", &link).unwrap();
         assert!(allowed(&h, link.to_str().unwrap()).is_err(), "a symlink out of home");
+        std::fs::remove_dir_all(h.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn icloud_files_are_allowed_and_the_rest_of_library_is_not() {
+        let h = home();
+        let drive = h.join("Library/Mobile Documents/com~apple~CloudDocs");
+        std::fs::create_dir_all(&drive).unwrap();
+        for f in ["budget.numbers", "passwords.txt", ".hidden"] { std::fs::write(drive.join(f), "x").unwrap(); }
+        assert!(allowed(&h, drive.join("budget.numbers").to_str().unwrap()).is_ok());
+        assert!(allowed(&h, drive.join("passwords.txt").to_str().unwrap()).is_err());
+        assert!(allowed(&h, drive.join(".hidden").to_str().unwrap()).is_err());
+        assert!(allowed(&h, "~/Library/Keychains/a.txt").is_err());
+        std::fs::remove_dir_all(h.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_documents_open_and_only_in_an_installed_app() {
+        let h = home();
+        for f in ["x.html", "x.svg", "x.fileloc", "x.url", "x.mpkg", "x.saver", "x.applescript", "x.iso", "x.jnlp", "x.py", "x"] {
+            std::fs::write(h.join("Documents").join(f), "x").unwrap();
+            assert!(open(&h, &format!("~/Documents/{f}"), "").unwrap_err().starts_with("Not opened"), "{f}");
+        }
+        for app in ["/Users/x/Downloads/evil.app", "../evil", "a\nb"] {
+            assert!(open(&h, "~/Documents/notes.txt", app).unwrap_err().contains("name of an app"), "{app}");
+        }
         std::fs::remove_dir_all(h.parent().unwrap()).unwrap();
     }
 

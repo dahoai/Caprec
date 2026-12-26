@@ -7,6 +7,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 // Files are served through Tauri's asset protocol; `v` busts the cache after edits.
 const fileSrc = (p, v = Date.now()) => T.core.convertFileSrc(p) + '?v=' + v;
+// Without `v`: the player on Linux takes it as part of the file name. An edited video is a new file.
+const videoSrc = p => T.core.convertFileSrc(p);
 const closeWindow = () => T.window.getCurrentWindow().close();
 
 function toast(msg, ms = 2200) {

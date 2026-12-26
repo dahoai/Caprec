@@ -25,8 +25,9 @@ struct Screen { x: f64, y: f64, w: f64, h: f64 }
 fn screen(app: &AppHandle) -> (Screen, f64) {
     app.primary_monitor().ok().flatten().map(|m| {
         let k = m.scale_factor();
-        (Screen { x: m.position().x as f64 / k, y: m.position().y as f64 / k,
-                  w: m.size().width as f64 / k, h: m.size().height as f64 / k }, k)
+        // Linux desktops keep windows out of their dock and top bar: dock to what is left.
+        let (at, size) = if cfg!(target_os = "linux") { (m.work_area().position, m.work_area().size) } else { (*m.position(), *m.size()) };
+        (Screen { x: at.x as f64 / k, y: at.y as f64 / k, w: size.width as f64 / k, h: size.height as f64 / k }, k)
     }).unwrap_or((Screen { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 }, 2.0))
 }
 
@@ -81,7 +82,7 @@ pub fn set(app: &AppHandle, on: bool) {
         FOLDED.store(false, Ordering::Relaxed);
         let built = crate::ui::page(&app2, "launcher", "launcher.html".into())
             .title("Caprec launcher")
-            .decorations(false).transparent(true).shadow(false).resizable(false).accept_first_mouse(true)
+            .decorations(false).transparent(true).shadow(false).resizable(crate::ui::RESIZABLE).accept_first_mouse(true)
             .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true)
             .focused(false).focusable(false).content_protected(true)
             .position(x, y).inner_size(W, H)

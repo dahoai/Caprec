@@ -70,10 +70,10 @@ pub(crate) fn recording() -> bool {
 pub fn start(app: &AppHandle) {
     if FINISHING.load(Ordering::Acquire) { return }
     if crate::listen::recording() { notify("Stop Assistant Listen before dictating"); return }
-    if crate::live::hearing() { notify("Stop Live control before dictating"); return }
+    if crate::live::running() { notify("Stop Live control before dictating"); return }
     let settings = app.state::<AppState>().settings();
     if settings.endpoint(Job::Stt).is_none() && !crate::transcribe::is_set(&settings) {
-        notify("Dictation needs speech to text: add your API key in Settings → AI, or download a Whisper model");
+        notify("Dictation needs speech to text: download Parakeet in Settings → Transcription (free, no key), or add an API key");
         let _ = app.emit_to("launcher", "dictation-state", "error");
         crate::ui::open_settings(app);
         return;

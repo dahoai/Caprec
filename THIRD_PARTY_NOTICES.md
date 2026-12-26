@@ -41,7 +41,8 @@ on Hugging Face (MIT), pinned to one commit and checked by SHA-256.
 
 Settings → Transcription can download Parakeet. None of these files are part of
 Caprec or its repository; each is fetched from sherpa-onnx's official GitHub
-releases only when the user presses Download, and pinned by size and SHA-256 in
+releases, or for the model its author's Hugging Face repository, only when the
+user presses Download, and pinned by size and SHA-256 in
 [`src/parakeet.rs`](src/parakeet.rs).
 
 | File | License |

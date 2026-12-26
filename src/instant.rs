@@ -86,7 +86,7 @@ const LINUX_BROWSERS: &[&str] = &[
 pub fn is_browser(app: &str) -> bool {
     let app = app.trim().to_ascii_lowercase();
     if app.is_empty() { return false }
-    BROWSERS.iter().any(|b| app == *b || app.starts_with(&format!("{b}.")))
+    crate::policy::known_browser(&app) || BROWSERS.iter().any(|b| app == *b || app.starts_with(&format!("{b}.")))
         || LINUX_BROWSERS.iter().any(|b| app == *b || app.starts_with(&format!("{b}-")))
 }
 

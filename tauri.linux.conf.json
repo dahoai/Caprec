@@ -9,11 +9,20 @@
     "externalBin": [],
     "linux": {
       "deb": {
+        "files": {
+          "/usr/share/gnome-shell/extensions/caprec@daho.ai/metadata.json": "linux/gnome-extension/metadata.json",
+          "/usr/share/gnome-shell/extensions/caprec@daho.ai/extension.js": "linux/gnome-extension/extension.js"
+        },
         "depends": [
           "ffmpeg"
         ],
         "recommends": [
           "tesseract-ocr",
+          "gstreamer1.0-tools",
+          "gstreamer1.0-pipewire",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-ugly",
+          "gstreamer1.0-libav",
           "xclip",
           "wl-clipboard",
           "libnotify-bin",
@@ -22,11 +31,20 @@
         ]
       },
       "rpm": {
+        "files": {
+          "/usr/share/gnome-shell/extensions/caprec@daho.ai/metadata.json": "linux/gnome-extension/metadata.json",
+          "/usr/share/gnome-shell/extensions/caprec@daho.ai/extension.js": "linux/gnome-extension/extension.js"
+        },
         "depends": [
           "ffmpeg"
         ],
         "recommends": [
           "tesseract",
+          "gstreamer1",
+          "pipewire-gstreamer",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugins-ugly",
+          "gstreamer1-plugin-libav",
           "xclip",
           "wl-clipboard",
           "libnotify",

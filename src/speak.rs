@@ -19,11 +19,21 @@ const MAX_CHARS: usize = 4096;
 static PLAYER: Mutex<Option<Child>> = Mutex::new(None);
 static FETCHING: AtomicBool = AtomicBool::new(false);
 
+const NEEDS_VOICE: &str = "Read aloud needs a voice: in Settings → Read aloud pick Supertonic (free, no key) and download it, or add an API key";
+
+/// Speak with the voice on this computer: chosen, or downloaded with no server set up.
+fn here(s: &Settings) -> bool {
+    s.tts_local || (s.endpoint(crate::settings::Job::Tts).is_none() && crate::local_tts::is_install(&crate::local_tts::dir()))
+}
+
+/// There is something to speak with.
+pub fn ready(s: &Settings) -> bool { here(s) || s.endpoint(crate::settings::Job::Tts).is_some() }
+
 pub fn on_shortcut(app: &AppHandle) {
     if stop() { return }
     let s = app.state::<AppState>().settings();
-    if !s.tts_local && s.endpoint(crate::settings::Job::Tts).is_none() {
-        notify("Read aloud needs an AI provider: add your API key in Settings → AI");
+    if !ready(&s) {
+        notify(NEEDS_VOICE);
         crate::ui::open_settings(app);
         return;
     }
@@ -66,7 +76,7 @@ pub fn say_in_background(s: Settings, text: String) {
 
 /// Wake an idle speech server so the first reply is not the slow one (a cold edge-tts took 3.4 s).
 pub fn warm_up(s: Settings) {
-    if s.tts_local { return }
+    if here(&s) { return }
     thread::spawn(move || { let _ = synthesize(&s, "Ready."); });
 }
 
@@ -136,10 +146,10 @@ pub fn say(s: &Settings, text: &str) -> Result<(), String> {
 
 /// Audio bytes and the file extension the player should see.
 fn synthesize(s: &Settings, input: &str) -> Result<(Vec<u8>, &'static str), String> {
-    if s.tts_local {
+    if here(s) {
         return crate::local_tts::synthesize(input, &s.tts_voice_local, &s.tts_lang_local).map(|wav| (wav, "wav"));
     }
-    let e = s.endpoint(crate::settings::Job::Tts).ok_or("Read aloud needs an AI provider: Settings → AI")?;
+    let e = s.endpoint(crate::settings::Job::Tts).ok_or(NEEDS_VOICE)?;
     crate::network::validate_speech_url(&e.url)?;
     let mut body = serde_json::json!({ "model": e.model, "input": input, "response_format": "mp3" });
     // OpenAI requires a voice; a server of the job's own may have a default of its own.

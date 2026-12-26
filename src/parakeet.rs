@@ -5,8 +5,9 @@
 //!
 //! The model choice comes from Skyfall, whose speech benchmark picked Parakeet behind Silero VAD
 //! (exact transcripts on its clean set, about 0.4 s to finish a sentence); see THIRD_PARTY_NOTICES.md.
-//! Nothing ships inside Caprec: Settings > Transcription downloads three files from sherpa-onnx's
-//! official GitHub releases, pinned by size and SHA-256 below, and keeps only what checks out.
+//! Nothing ships inside Caprec: Settings > Transcription downloads the program and Silero from
+//! sherpa-onnx's official GitHub releases, and the model from its author's Hugging Face repository,
+//! all pinned by size and SHA-256 below, and keeps only what checks out.
 
 use std::ffi::OsString;
 use std::fs;
@@ -20,10 +21,14 @@ const HINT: &str = "Fast and accurate, picks the language itself (English, Frenc
 /// Written last: a folder without it is an unfinished install.
 const MARKER: &str = "installed.txt";
 const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/";
+/// The model at one commit. The archive in the GitHub release is replaced whenever the model is exported
+/// again (2026-12-24), which made every new install fail its size check; files at a commit never change.
+const MODEL_REPO: &str = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/";
 
-/// One download: where from, its exact size and SHA-256, and what to keep from it (archive path →
-/// path in the install folder). A plain file is kept whole under `keep[0].1`.
+/// One download: where from (`base` + `path`), its exact size and SHA-256, and what to keep from it
+/// (archive path → path in the install folder). A plain file is kept whole under `keep[0].1`.
 struct Artifact {
+    base: &'static str,
     path: &'static str,
     size: u64,
     sha256: &'static str,
@@ -33,6 +38,7 @@ struct Artifact {
 
 #[cfg(target_os = "macos")]
 const RUNTIME: Option<Artifact> = Some(Artifact {
+    base: RELEASES,
     // Universal: Apple Silicon and Intel, like Caprec.
     path: "v2.0.4/sherpa-onnx-v2.0.4-osx-universal2-shared.tar.bz2",
     size: 68_564_774,
@@ -45,6 +51,7 @@ const RUNTIME: Option<Artifact> = Some(Artifact {
 });
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const RUNTIME: Option<Artifact> = Some(Artifact {
+    base: RELEASES,
     path: "v2.0.4/sherpa-onnx-v2.0.4-linux-x64-shared.tar.bz2",
     size: 45_551_496,
     sha256: "941e4d2617bd6cc7a57c0b5db13d1066cecaf1972c500e885bbfd754d441f4d0",
@@ -58,20 +65,24 @@ const RUNTIME: Option<Artifact> = Some(Artifact {
 #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))))]
 const RUNTIME: Option<Artifact> = None;
 
-const MODEL: Artifact = Artifact {
-    path: "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-    size: 488_251_891,
-    sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
-    archive: true,
-    keep: &[
-        ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx", "model/encoder.int8.onnx"),
-        ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx", "model/decoder.int8.onnx"),
-        ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx", "model/joiner.int8.onnx"),
-        ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt", "model/tokens.txt"),
-    ],
-};
+const fn model_file(path: &'static str, size: u64, sha256: &'static str, keep: &'static [(&'static str, &'static str)]) -> Artifact {
+    Artifact { base: MODEL_REPO, path, size, sha256, archive: false, keep }
+}
+
+const MODEL: [Artifact; 4] = [
+    model_file("resolve/1b9656b62082e659d631466eedad15e7fa75b2e0/encoder.int8.onnx", 653_312_901,
+        "75746d7d8c3c386eb12e4a853f97bc821c577f2635aba078777ed3466c5dfd2f", &[("", "model/encoder.int8.onnx")]),
+    model_file("resolve/1b9656b62082e659d631466eedad15e7fa75b2e0/decoder.int8.onnx", 11_845_274,
+        "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5", &[("", "model/decoder.int8.onnx")]),
+    model_file("resolve/1b9656b62082e659d631466eedad15e7fa75b2e0/joiner.int8.onnx", 6_355_277,
+        "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98", &[("", "model/joiner.int8.onnx")]),
+    // `raw`: a small text file, which `resolve` would send through one more redirect.
+    model_file("raw/1b9656b62082e659d631466eedad15e7fa75b2e0/tokens.txt", 93_939,
+        "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", &[("", "model/tokens.txt")]),
+];
 
 const VAD: Artifact = Artifact {
+    base: RELEASES,
     path: "asr-models/silero_vad_v5.onnx",
     size: 2_313_101,
     sha256: "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396",
@@ -80,7 +91,7 @@ const VAD: Artifact = Artifact {
 };
 
 fn artifacts() -> Vec<&'static Artifact> {
-    match &RUNTIME { Some(runtime) => vec![runtime, &MODEL, &VAD], None => vec![] }
+    RUNTIME.as_ref().map(|runtime| std::iter::once(runtime).chain(&MODEL).chain([&VAD]).collect()).unwrap_or_default()
 }
 
 pub fn supported() -> bool { RUNTIME.is_some() }
@@ -115,7 +126,7 @@ pub fn delete() -> Result<(), String> {
 }
 
 /// Download, check and unpack everything into a fresh folder, then put it in place. Reports
-/// (bytes so far, total) across the three files. A cancelled or failed install leaves nothing.
+/// (bytes so far, total) across all the files. A cancelled or failed install leaves nothing.
 pub fn install(cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     if !supported() { return Err("Parakeet is not available for this computer".into()) }
     let staging = crate::settings::private_tmp_file("parakeet", "")?;
@@ -124,7 +135,8 @@ pub fn install(cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Resul
     let mut before = 0u64;
     let mut get = |a: &Artifact, file: &Path| {
         let mut report = |done: u64| progress(before + done, total);
-        let r = crate::transcribe::fetch_pinned(&format!("{RELEASES}{}", a.path), a.size, a.sha256, file, redirect_ok, "GitHub", cancel, &mut report);
+        let (allowed, source): (fn(&str) -> bool, _) = if a.base == RELEASES { (redirect_ok, "GitHub") } else { (crate::transcribe::redirect_ok, "Hugging Face") };
+        let r = crate::transcribe::fetch_pinned(&format!("{}{}", a.base, a.path), a.size, a.sha256, file, allowed, source, cancel, &mut report);
         before += a.size;
         r
     };
@@ -289,10 +301,16 @@ mod tests {
 
     #[test]
     fn pins_are_sound() {
-        for a in [&MODEL, &VAD].into_iter().chain(RUNTIME.as_ref()) {
+        for a in MODEL.iter().chain([&VAD]).chain(RUNTIME.as_ref()) {
             assert!(a.sha256.len() == 64 && a.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-            assert!(a.path.starts_with("v2.0.4/") || a.path.starts_with("asr-models/"));
-            assert!(a.size > 1_000_000 && a.size < 1_000_000_000);
+            assert!(a.size > 10_000 && a.size < 1_000_000_000);
+            assert!(a.archive || a.keep.len() == 1);
+            if a.base == RELEASES {
+                assert!(a.path.starts_with("v2.0.4/") || a.path == VAD.path, "a model in a release can be replaced");
+            } else {
+                let commit = a.path.split('/').nth(1).unwrap();
+                assert!(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()), "pinned to a commit, not a branch");
+            }
             for (member, dest) in a.keep {
                 assert!(!dest.contains("..") && !dest.starts_with('/'), "{dest}");
                 assert!(!member.contains("..") && !member.starts_with('/'), "{member}");
@@ -327,9 +345,9 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
 
-    /// Live: downloads about 560 MB from GitHub into `$HOME/…/caprec/parakeet` and transcribes a
+    /// Live: downloads about 740 MB into `$HOME/…/caprec/parakeet` and transcribes a
     /// 16 kHz WAV. Point HOME at a scratch folder to leave your own alone. CAPREC_PARAKEET_FILES
-    /// names a folder that already holds the three downloads (checked the same way) instead:
+    /// names a folder that already holds the downloads (checked the same way) instead:
     /// `HOME=/tmp/caprec-home CAPREC_PARAKEET_WAV=… cargo test -- --ignored live_parakeet --nocapture`
     #[test]
     #[ignore]

@@ -143,7 +143,8 @@ pub fn recording_changed(app: &AppHandle) {
                 open_controls(&app2, r);
                 let s = app2.state::<AppState>().settings();
                 let clicks = s.show_clicks && clicks_in_halo();
-                if s.highlight_cursor || clicks { open_halo(&app2, s.highlight_cursor, clicks) }
+                let ring = s.highlight_cursor && pointer_is_known();
+                if ring || clicks { open_halo(&app2, ring, clicks) }
             },
             None => for label in ["controls", "halo"] {
                 if let Some(w) = app2.get_webview_window(label) { let _ = w.close(); }
@@ -162,6 +163,10 @@ pub fn enc(s: &str) -> String {
         _ => format!("%{b:02X}"),
     }).collect()
 }
+
+/// For windows of a fixed size. GTK gives a window that is not resizable the size its page asks for
+/// (200 pixels wide at least), not the size it is told.
+pub const RESIZABLE: bool = cfg!(target_os = "linux");
 
 pub fn page<'a>(app: &'a AppHandle, label: &str, url: String) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
@@ -303,7 +308,8 @@ fn place_assistant_if_needed(app: &AppHandle, w: &WebviewWindow) {
         });
     if valid { return }
     let Some(m) = monitor_rect(app) else { return };
-    let z = w.outer_size().map(|z| z.to_logical::<f64>(k)).unwrap_or(tauri::LogicalSize::new(ASSISTANT_W, ASSISTANT_H));
+    // On Linux a window never shown has no size yet.
+    let z = w.outer_size().ok().filter(|z| z.width > 1).map_or(tauri::LogicalSize::new(ASSISTANT_W, ASSISTANT_H), |z| z.to_logical::<f64>(k));
     let (x, y) = clamp_assistant(m.x + m.w - z.width - 24.0, m.y + 56.0, z.width, z.height, m);
     let _ = w.set_position(tauri::LogicalPosition::new(x, y));
     ASSISTANT_PLACED.store(true, Ordering::Relaxed);
@@ -334,12 +340,6 @@ pub fn hide_assistant(app: &AppHandle) {
         let _ = w.hide();
         let _ = w.emit("assistant-visibility", false);
     }
-}
-
-/// Give the Assistant's composer the keyboard back after an answer, if it is still open.
-pub fn focus_assistant(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("assistant")
-        && w.is_visible().unwrap_or(false) { let _ = w.set_focus(); }
 }
 
 pub fn show_assistant_ask(app: &AppHandle) {
@@ -395,6 +395,31 @@ fn above_everything(w: &WebviewWindow) { let _ = w.set_always_on_top(true); }
 fn cover(w: &WebviewWindow, m: crate::capture::Rect) {
     let _ = w.set_size(tauri::LogicalSize::new(m.w, m.h));
     let _ = w.set_position(tauri::LogicalPosition::new(m.x, m.y));
+    // GNOME moves any other window out from under its dock and top bar.
+    #[cfg(target_os = "linux")]
+    let _ = w.set_fullscreen(true);
+}
+
+/// One of Caprec's windows that takes clicks covers this point (the panel lets them through while
+/// Live acts, the marks always do). Call it on the main thread.
+pub fn own_window_at(app: &AppHandle, (x, y): (f64, f64)) -> bool {
+    app.webview_windows().iter().filter(|(label, w)| !matches!(label.as_str(), "assistant" | "live-overlay") && w.is_visible().unwrap_or(false)).any(|(_, w)| {
+        let scale = w.scale_factor().unwrap_or(1.0);
+        let (Ok(at), Ok(size)) = (w.outer_position(), w.outer_size()) else { return true };
+        let (at, size) = (at.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
+        x >= at.x && x < at.x + size.width && y >= at.y && y < at.y + size.height
+    })
+}
+
+/// Let clicks pass through a window, or stop them again.
+fn click_through(w: &WebviewWindow, through: bool) {
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        // Tao crashes when a window that was never shown has no GDK window yet: make it first.
+        #[cfg(target_os = "linux")]
+        if let Ok(g) = w2.gtk_window() { gtk::prelude::WidgetExt::realize(&g) }
+        let _ = w2.set_ignore_cursor_events(through);
+    });
 }
 
 // ---------- live control overlay ----------
@@ -407,13 +432,13 @@ pub fn create_live_overlay(app: &AppHandle) {
     if app.get_webview_window("live-overlay").is_some() { return }
     let w = page(app, "live-overlay", "live-overlay.html".into())
         .title("Caprec live marks")
-        .decorations(false).transparent(true).shadow(false).resizable(false).accept_first_mouse(false)
+        .decorations(false).transparent(true).shadow(false).resizable(RESIZABLE).accept_first_mouse(false)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true).content_protected(true)
         .focused(false).focusable(false).visible(false)
         .build();
     match w {
         Ok(w) => {
-            let _ = w.set_ignore_cursor_events(true);
+            click_through(&w, true);
             above_everything(&w);
         }
         Err(e) => notify(&format!("live overlay: {e}")),
@@ -466,7 +491,7 @@ pub fn set_assistant_click_through(app: &AppHandle, through: bool) {
     let main_app = app.clone();
     let _ = on_main(app, move || {
         if let Some(w) = main_app.get_webview_window("assistant") {
-            let _ = w.set_ignore_cursor_events(through);
+            click_through(&w, through);
         }
     });
 }
@@ -514,7 +539,7 @@ struct OverlayInit { x: f64, y: f64, w: f64, h: f64, purpose: &'static str }
 pub fn create_overlay(app: &AppHandle) {
     let w = page(app, "overlay", "overlay.html".into())
         .title("Caprec region")
-        .decorations(false).transparent(true).shadow(false).resizable(false).accept_first_mouse(true)
+        .decorations(false).transparent(true).shadow(false).resizable(RESIZABLE).accept_first_mouse(true)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true).visible(false)
         .build();
     match w {
@@ -551,7 +576,7 @@ pub fn close_overlay(app: &AppHandle) -> Pick {
 pub fn create_pill(app: &AppHandle) {
     let builder = page(app, "dictate", "dictate.html".into())
         .title("Caprec dictation")
-        .decorations(false).transparent(true).shadow(false).resizable(false).accept_first_mouse(true)
+        .decorations(false).transparent(true).shadow(false).resizable(RESIZABLE).accept_first_mouse(true)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true).visible(false)
         .focused(false).focusable(false).inner_size(290.0, 44.0);
     #[cfg(target_os = "macos")]
@@ -590,6 +615,12 @@ fn clicks_in_halo() -> bool { crate::sys::clicks_in_halo() }
 #[cfg(not(target_os = "linux"))]
 fn clicks_in_halo() -> bool { false }
 
+/// Wayland does not tell an app where the pointer is over other apps, so no halo can follow it.
+#[cfg(target_os = "linux")]
+fn pointer_is_known() -> bool { crate::sys::clicks_in_halo() }
+#[cfg(not(target_os = "linux"))]
+fn pointer_is_known() -> bool { true }
+
 #[cfg(target_os = "linux")]
 fn mouse_down() -> bool { crate::sys::mouse_down() }
 #[cfg(not(target_os = "linux"))]
@@ -603,12 +634,12 @@ fn open_halo(app: &AppHandle, ring: bool, clicks: bool) {
     if app.get_webview_window("halo").is_some() { return } // one follower thread at a time
     let url = format!("halo.html?ring={}&clicks={}", u8::from(ring), u8::from(clicks));
     let w = page(app, "halo", url)
-        .decorations(false).transparent(true).shadow(false).resizable(false)
+        .decorations(false).transparent(true).shadow(false).resizable(RESIZABLE)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true)
         .focused(false).focusable(false).inner_size(SIZE, SIZE)
         .build();
     let Ok(w) = w else { return };
-    let _ = w.set_ignore_cursor_events(true);
+    click_through(&w, true);
     above_everything(&w);
     let app = app.clone();
     std::thread::spawn(move || {
@@ -642,7 +673,7 @@ fn open_controls(app: &AppHandle, r: crate::capture::Rect) {
     if y + ch > m.y + m.h - 8.0 { y = m.y + m.h - ch - 90.0; } // region reaches the bottom: float above the Dock
     x = x.clamp(m.x + 8.0, m.x + m.w - cw - 8.0);
     let builder = page(app, "controls", "controls.html".into())
-        .decorations(false).transparent(true).shadow(false).resizable(false).accept_first_mouse(true)
+        .decorations(false).transparent(true).shadow(false).resizable(RESIZABLE).accept_first_mouse(true)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true)
         .content_protected(true).focused(false).focusable(false)
         .position(x, y).inner_size(cw, ch);
@@ -706,7 +737,7 @@ pub fn set_camera(app: &AppHandle, on: bool) {
         .filter(|&(x, y)| on_a_monitor(app, x, y))
         .unwrap_or((m.x + 24.0, m.y + m.h - height - 90.0));
     let w = page(app, "camera", "camera.html".into())
-        .decorations(false).transparent(true).shadow(false).resizable(false).accept_first_mouse(true)
+        .decorations(false).transparent(true).shadow(false).resizable(RESIZABLE).accept_first_mouse(true)
         .always_on_top(true).skip_taskbar(true).visible_on_all_workspaces(true).focused(false)
         .position(x, y).inner_size(size, height);
     // WebKitGTK refuses the camera unless the app allows it; this page is Caprec's own.

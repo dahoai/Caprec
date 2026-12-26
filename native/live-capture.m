@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 // In-process screenshot for Live control: one display, JPEG, at most max_px on the longest side,
-// with Caprec's own windows excluded. Returns 0 on success (*out must be freed with
+// with Caprec's own windows and those of the `hidden` processes left out. Returns 0 on success (*out must be freed with
 // caprec_live_free), 1 when ScreenCaptureKit stills are unavailable (macOS < 14), 2 on failure.
 
 int caprec_live_capture_available(void) {
@@ -37,8 +37,8 @@ static uint32_t pick_display(double x, double y, double w, double h) {
     return 0;
 }
 
-int caprec_live_capture(double x, double y, double w, double h, uint32_t max_px,
-                        uint8_t **out, size_t *out_len) {
+int caprec_live_capture(double x, double y, double w, double h, uint32_t max_px, double quality,
+                        const int32_t *hidden, size_t hidden_count, uint8_t **out, size_t *out_len) {
     if (out) *out = NULL;
     if (out_len) *out_len = 0;
     if (!out || !out_len) return 2;
@@ -71,7 +71,10 @@ int caprec_live_capture(double x, double y, double w, double h, uint32_t max_px,
             pid_t self = getpid();
             NSMutableArray<SCWindow *> *own = [NSMutableArray array];
             for (SCWindow *win in content.windows) {
-                if (win.owningApplication.processID == self) [own addObject:win];
+                pid_t owner = win.owningApplication.processID;
+                BOOL leave_out = owner == self;
+                for (size_t i = 0; i < hidden_count && !leave_out; i++) leave_out = owner == hidden[i];
+                if (leave_out) [own addObject:win];
             }
             SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:own];
             if (!filter) return 2;
@@ -123,7 +126,7 @@ int caprec_live_capture(double x, double y, double w, double h, uint32_t max_px,
             int status = 2;
             if (dest) {
                 NSDictionary *opts = @{
-                    (__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.8
+                    (__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)
                 };
                 CGImageDestinationAddImage(dest, image, (__bridge CFDictionaryRef)opts);
                 if (CGImageDestinationFinalize(dest) && jpeg.length > 0) {
@@ -141,4 +144,41 @@ int caprec_live_capture(double x, double y, double w, double h, uint32_t max_px,
         }
     }
     return 1;
+}
+
+// One square of a JPEG as 24x24 grey pixels. `cx`, `cy` are the square's centre and `hw`, `hh` half its
+// size, all as fractions of the picture. Returns 1 on success.
+static int patch(const uint8_t *jpeg, size_t len, double cx, double cy, double hw, double hh, uint8_t grey[576]) {
+    NSData *data = [NSData dataWithBytesNoCopy:(void *)jpeg length:len freeWhenDone:NO];
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) return 0;
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    if (!image) return 0;
+    double w = (double)CGImageGetWidth(image), h = (double)CGImageGetHeight(image);
+    CGRect square = CGRectMake((cx - hw) * w, (cy - hh) * h, 2 * hw * w, 2 * hh * h);
+    CGImageRef part = CGImageCreateWithImageInRect(image, square);
+    CGImageRelease(image);
+    if (!part) return 0;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(grey, 24, 24, 8, 24, space, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(space);
+    if (context) {
+        CGContextDrawImage(context, CGRectMake(0, 0, 24, 24), part);
+        CGContextRelease(context);
+    }
+    CGImageRelease(part);
+    return context != NULL;
+}
+
+// How different two pictures are in one square: 0 (the same) to 255, or -1 when one can't be read.
+double caprec_patch_difference(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
+                                double cx, double cy, double hw, double hh) {
+    @autoreleasepool {
+        uint8_t one[576] = {0}, two[576] = {0};
+        if (!patch(a, a_len, cx, cy, hw, hh, one) || !patch(b, b_len, cx, cy, hw, hh, two)) return -1;
+        double sum = 0;
+        for (int i = 0; i < 576; i++) sum += fabs((double)one[i] - (double)two[i]);
+        return sum / 576;
+    }
 }

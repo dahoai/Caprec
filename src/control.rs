@@ -21,27 +21,6 @@ const POINTER_TOLERANCE: f64 = 3.0;
 /// Time between moving the pointer and clicking: a physical nudge during it cancels the click.
 const CALM_MS: u64 = 300;
 
-/// Labels that usually mean an action is hard to undo or leaves the machine (sending, paying,
-/// deleting, publishing). Live pauses for a local click before pressing one.
-pub fn destructive(label: &str) -> bool {
-    label
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .map(str::to_ascii_lowercase)
-        .any(|word| matches!(word.as_str(),
-            "delete" | "remove" | "trash" | "erase" | "send" | "submit" | "purchase" | "buy" | "pay"
-            | "checkout" | "publish" | "post" | "order" | "commit" | "push" | "grant" | "revoke"
-            | "approve" | "allow" | "permissions" | "permission"))
-}
-
-/// Keyboard chords that delete things: Delete or Backspace, with or without a modifier.
-pub fn destructive_chord(chord: &str) -> bool {
-    chord
-        .split(['+', ' '])
-        .filter(|key| !key.is_empty())
-        .map(str::to_ascii_lowercase)
-        .any(|key| matches!(key.as_str(), "delete" | "del" | "backspace"))
-}
-
 pub const ACTIONS: &[&str] = &[
     "open", "find_app", "move", "click", "double_click", "right_click", "drag", "scroll", "press",
     "type", "label", "box", "line", "wait",
@@ -254,7 +233,8 @@ pub fn mark_json(step: &Step) -> Value {
     })
 }
 
-/// Which key code types each character on the keyboard layout in use.
+/// Which key code types each character on the keyboard layout in use. On Linux only the characters count:
+/// the ones that every layout in use can type.
 pub type Layout = HashMap<char, u16>;
 
 /// Read the active keyboard layout. macOS only allows this on the main thread (the Text Services
@@ -457,8 +437,7 @@ fn run<'a>(steps: &'a [Step], ctx: &mut Context<'_>, done: &mut Vec<&'a str>) ->
             "press" => platform::press(step.text.as_deref().unwrap_or(""), ctx.layout)?,
             "type" => {
                 let text = step.text.as_deref().unwrap_or("");
-                let chars: Vec<char> = text.chars().collect();
-                for chunk in chars.chunks(60) {
+                for piece in platform::pieces(text) {
                     if cancelled(ctx.cancelled) {
                         return Err("Stopped".into());
                     }
@@ -471,7 +450,7 @@ fn run<'a>(steps: &'a [Step], ctx: &mut Context<'_>, done: &mut Vec<&'a str>) ->
                         return Err("Paused · You took control".into());
                     }
                     (ctx.blocked)()?; // a click just before may have brought a terminal forward
-                    platform::type_text(&chunk.iter().collect::<String>())?;
+                    platform::type_text(&piece, ctx.layout)?;
                     pause(12, ctx.cancelled)?;
                 }
             }
@@ -489,9 +468,23 @@ fn run<'a>(steps: &'a [Step], ctx: &mut Context<'_>, done: &mut Vec<&'a str>) ->
 }
 
 /// The permission or helper Live control needs before it may inject input.
-pub fn ready(ask: bool) -> Result<(), String> {
-    platform::ready(ask)
+pub fn ready() -> Result<(), String> {
+    platform::ready(true)
 }
+
+/// Get and give back what Live clicks and types with, for one session. GNOME asks the person the first time.
+pub fn begin() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    platform::begin()?;
+    Ok(())
+}
+pub fn end() {
+    #[cfg(target_os = "linux")]
+    platform::end();
+}
+
+#[cfg(target_os = "linux")]
+pub use platform::{front_title, owner_at};
 
 /// AppKit calls; the caller must invoke these on the main thread on macOS.
 pub fn yield_focus() { platform::yield_focus() }
@@ -511,6 +504,24 @@ pub fn arm_takeover() { platform::arm_takeover() }
 /// True when physical input or pointer movement happened since `arm_takeover`.
 pub fn took_over() -> bool { platform::took_over() }
 
+/// Tells the owner's key presses from Caprec's: macOS counts them all, Caprec counts its own.
+#[cfg(any(target_os = "macos", test))]
+struct Keys {
+    base: u32,
+    sent: u32,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Keys {
+    /// Whether `count` holds presses Caprec didn't send. `settled`: all it sent had time to be counted,
+    /// so any still missing were dropped and must not hide the owner's next ones.
+    fn by_hand(&mut self, count: u32, settled: bool) -> bool {
+        let extra = count.wrapping_sub(self.base).wrapping_sub(self.sent) as i32;
+        if extra > 0 || settled { self.base = self.base.wrapping_add(extra as u32); }
+        extra > 0
+    }
+}
+
 /// The pointer's position in screen points, when the platform reports it.
 pub fn cursor() -> Option<(f64, f64)> { platform::cursor() }
 
@@ -523,10 +534,37 @@ pub fn set_pixel_scale(scale: f64) {
     let _ = scale;
 }
 
+/// The number of the window in front, where the platform tells it (Linux).
+pub fn front_window() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    return platform::front_window();
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// The process id of the app in front. AppKit call: run it on the main thread on macOS.
 pub fn front_pid() -> Option<i32> { platform::front_pid() }
 
-/// The app in front: its bundle id on macOS, its window class on Linux (X11). For instant commands.
+/// One running app, as the safety rules see it.
+#[derive(Debug, Clone, Default)]
+pub struct AppInfo {
+    pub pid: i32,
+    /// The bundle id on macOS. On Linux every name the desktop has for the app, joined with ";": its id,
+    /// its window class and the categories it lists itself under.
+    pub id: String,
+    pub name: String,
+    pub browser: bool,
+    /// Built on Electron: it lists its controls only once asked (`ax::wake`).
+    pub electron: bool,
+}
+
+/// AppKit call: run it on the main thread on macOS.
+pub fn app_info(pid: i32) -> Option<AppInfo> { platform::app_info(pid) }
+
+/// Every running app. AppKit call: run it on the main thread on macOS.
+pub fn running_apps() -> Vec<AppInfo> { platform::running_apps() }
+
+/// The app in front, as `AppInfo::id` names it. For instant commands.
 pub fn front_app() -> Option<String> { platform::front_app() }
 
 /// True when `name` opens as is: one of Live's known names, or an installed app with exactly that name.
@@ -608,10 +646,10 @@ pub fn chord_parts(chord: &str) -> Result<(u64, String), String> {
     Ok((flags, key))
 }
 
-const FLAG_SHIFT: u64 = 0x0002_0000;
-const FLAG_CONTROL: u64 = 0x0004_0000;
-const FLAG_ALT: u64 = 0x0008_0000;
-const FLAG_COMMAND: u64 = 0x0010_0000;
+pub const FLAG_SHIFT: u64 = 0x0002_0000;
+pub const FLAG_CONTROL: u64 = 0x0004_0000;
+pub const FLAG_ALT: u64 = 0x0008_0000;
+pub const FLAG_COMMAND: u64 = 0x0010_0000;
 
 #[cfg(target_os = "macos")]
 mod platform {
@@ -645,6 +683,8 @@ mod platform {
         fn CGEventPost(tap: u32, event: CGEventRef);
         fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
         fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+        fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
+        fn CGEventGetType(event: CGEventRef) -> u32;
         fn CGEventTapCreate(tap: u32, place: u32, options: u32, events: u64, callback: extern "C" fn(*mut c_void, u32, CGEventRef, *mut c_void) -> CGEventRef, user_info: *mut c_void) -> *mut c_void;
         fn CGEventTapEnable(tap: *mut c_void, enable: bool);
         fn CFRelease(cf: *const c_void);
@@ -675,6 +715,11 @@ mod platform {
     static TAKEOVER_ARMED: AtomicBool = AtomicBool::new(false);
     static ARM_AT_MS: AtomicU64 = AtomicU64::new(0);
     static LAST_INPUT_MS: AtomicU64 = AtomicU64::new(0);
+    /// The last event the tap heard, Caprec's own included.
+    static LAST_HEARD_MS: AtomicU64 = AtomicU64::new(0);
+    /// Without the Input Monitoring permission macOS keeps key presses from the tap, but still counts them.
+    static KEYS: Mutex<Option<super::Keys>> = Mutex::new(None);
+    const KEY_DOWN: u32 = 10;
     static ANCHOR: Mutex<Option<(f64, f64)>> = Mutex::new(None);
     static CLOCK: OnceLock<Instant> = OnceLock::new();
 
@@ -695,19 +740,39 @@ mod platform {
         }
         if !event.is_null() {
             let marker = unsafe { CGEventGetIntegerValueField(event, EVENT_SOURCE_USER_DATA) };
-            if marker != SYNTHETIC_MARKER {
-                LAST_INPUT_MS.store(now_ms(), Ordering::Relaxed);
-            }
+            notice(kind, marker, now_ms());
         }
         event
+    }
+
+    fn notice(kind: u32, marker: i64, at_ms: u64) {
+        LAST_HEARD_MS.store(at_ms, Ordering::Relaxed);
+        if marker == SYNTHETIC_MARKER { return; }
+        if TAP_EVENTS & (1u64 << kind) != 0 { LAST_INPUT_MS.store(at_ms, Ordering::Relaxed); }
+    }
+
+    fn keys<T>(f: impl FnOnce(&mut super::Keys, u32) -> T) -> T {
+        let count = unsafe { CGEventSourceCounterForEventType(1, KEY_DOWN) };
+        f(KEYS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(super::Keys { base: count, sent: 0 }), count)
+    }
+
+    /// Take note of keys pressed by hand since the last look.
+    fn look_at_keys() {
+        let now = now_ms();
+        let settled = now.saturating_sub(LAST_HEARD_MS.load(Ordering::Relaxed)) > 1_000;
+        if keys(|k, count| k.by_hand(count, settled)) {
+            let ago = unsafe { CGEventSourceSecondsSinceLastEventType(1, KEY_DOWN) };
+            notice(KEY_DOWN, 0, now.saturating_sub((ago.max(0.0) * 1000.0) as u64));
+        }
     }
 
     fn ensure_tap() {
         if TAP_STARTED.swap(true, Ordering::SeqCst) { return; }
         let spawned = std::thread::Builder::new().name("caprec input tap".into()).spawn(|| {
             let tap = unsafe {
-                // 1 = kCGSessionEventTap, 0 = head insert, 1 = listen only.
-                CGEventTapCreate(1, 0, 1, TAP_EVENTS, input_tap, null_mut())
+                // 1 = kCGSessionEventTap, 0 = head insert, 0 = may change events. It never does, but a
+                // listen-only tap hears nothing without the Input Monitoring permission, silently.
+                CGEventTapCreate(1, 0, 0, TAP_EVENTS, input_tap, null_mut())
             };
             if tap.is_null() {
                 TAP_STARTED.store(false, Ordering::SeqCst);
@@ -733,6 +798,7 @@ mod platform {
 
     pub(super) fn arm_takeover() {
         ensure_tap();
+        look_at_keys();
         if let Some(point) = cursor() { set_anchor(point); }
         LAST_INPUT_MS.store(0, Ordering::Relaxed);
         ARM_AT_MS.store(now_ms().max(1), Ordering::Relaxed);
@@ -741,6 +807,7 @@ mod platform {
 
     pub(super) fn took_over() -> bool {
         if !TAKEOVER_ARMED.load(Ordering::Relaxed) { return false; }
+        look_at_keys();
         if LAST_INPUT_MS.load(Ordering::Relaxed) > ARM_AT_MS.load(Ordering::Relaxed) { return true; }
         if let (Some(expected), Some(now)) = (*ANCHOR.lock().unwrap_or_else(|e| e.into_inner()), cursor()) {
             return ((now.0 - expected.0).powi(2) + (now.1 - expected.1).powi(2)).sqrt() > super::POINTER_TOLERANCE;
@@ -761,27 +828,85 @@ mod platform {
         fn IsSecureEventInputEnabled() -> bool;
     }
 
-    /// Terminal emulators: Live never types into them (a command typed there runs for real).
-    const TERMINALS: &[&str] = &[
-        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
-        "com.mitchellh.ghostty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
-        // Apps that run scripts or hold a terminal of their own.
-        "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.microsoft.VSCode",
-        "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "com.panic.Prompt3",
-    ];
+    unsafe fn bundle_id(app: *mut AnyObject) -> Option<String> {
+        unsafe {
+            if app.is_null() { return None; }
+            text(msg_send![app, bundleIdentifier])
+        }
+    }
+
+    unsafe fn text(string: *mut AnyObject) -> Option<String> {
+        unsafe {
+            if string.is_null() { return None; }
+            let raw: *const std::ffi::c_char = msg_send![string, UTF8String];
+            if raw.is_null() { return None; }
+            std::ffi::CStr::from_ptr(raw).to_str().ok().map(String::from)
+        }
+    }
+
+    unsafe fn nsstring(text: &std::ffi::CStr) -> Option<*mut AnyObject> {
+        unsafe { Some(msg_send![AnyClass::get(c"NSString")?, stringWithUTF8String: text.as_ptr()]) }
+    }
+
+    /// The installed browsers: whatever macOS would open a web link with.
+    fn browsers() -> Vec<String> {
+        let found = unsafe {
+            (|| {
+                let shared: *mut AnyObject = msg_send![AnyClass::get(c"NSWorkspace")?, sharedWorkspace];
+                let link: *mut AnyObject = msg_send![AnyClass::get(c"NSURL")?, URLWithString: nsstring(c"https://example.com")?];
+                let urls: *mut AnyObject = msg_send![shared, URLsForApplicationsToOpenURL: link];
+                if urls.is_null() { return None; }
+                let count: usize = msg_send![urls, count];
+                Some((0..count).filter_map(|i| {
+                    let url: *mut AnyObject = msg_send![urls, objectAtIndex: i];
+                    let bundle: *mut AnyObject = msg_send![AnyClass::get(c"NSBundle")?, bundleWithURL: url];
+                    if bundle.is_null() { return None; }
+                    text(msg_send![bundle, bundleIdentifier])
+                }).collect::<Vec<_>>())
+            })()
+        };
+        found.unwrap_or_default()
+    }
+
+    unsafe fn info(app: *mut AnyObject, browsers: &[String]) -> Option<super::AppInfo> {
+        unsafe {
+            if app.is_null() { return None; }
+            let id = bundle_id(app).unwrap_or_default();
+            let url: *mut AnyObject = msg_send![app, bundleURL];
+            let path = if url.is_null() { None } else { text(msg_send![url, path]) };
+            Some(super::AppInfo {
+                pid: msg_send![app, processIdentifier],
+                name: text(msg_send![app, localizedName]).unwrap_or_default(),
+                // A web app saved to the Dock is its browser under another ID.
+                browser: crate::policy::known_browser(&id) || browsers.contains(&id),
+                electron: path.is_some_and(|p| std::path::Path::new(&p).join("Contents/Frameworks/Electron Framework.framework").exists()),
+                id,
+            })
+        }
+    }
+
+    pub(super) fn app_info(pid: i32) -> Option<super::AppInfo> {
+        unsafe { info(msg_send![AnyClass::get(c"NSRunningApplication")?, runningApplicationWithProcessIdentifier: pid], &browsers()) }
+    }
+
+    pub(super) fn running_apps() -> Vec<super::AppInfo> {
+        let list = unsafe {
+            (|| {
+                let shared: *mut AnyObject = msg_send![AnyClass::get(c"NSWorkspace")?, sharedWorkspace];
+                let apps: *mut AnyObject = msg_send![shared, runningApplications];
+                let (count, browsers): (usize, _) = (msg_send![apps, count], browsers());
+                Some((0..count).filter_map(|i| info(msg_send![apps, objectAtIndex: i], &browsers)).collect::<Vec<_>>())
+            })()
+        };
+        list.unwrap_or_default()
+    }
 
     fn frontmost_bundle_id() -> Option<String> {
         unsafe {
             let workspace = AnyClass::get(c"NSWorkspace")?;
             let shared: *mut AnyObject = msg_send![workspace, sharedWorkspace];
             if shared.is_null() { return None; }
-            let app: *mut AnyObject = msg_send![shared, frontmostApplication];
-            if app.is_null() { return None; }
-            let id: *mut AnyObject = msg_send![app, bundleIdentifier];
-            if id.is_null() { return None; }
-            let text: *const std::ffi::c_char = msg_send![id, UTF8String];
-            if text.is_null() { return None; }
-            std::ffi::CStr::from_ptr(text).to_str().ok().map(String::from)
+            bundle_id(msg_send![shared, frontmostApplication])
         }
     }
 
@@ -795,8 +920,8 @@ mod platform {
         if secure_input {
             return Some("A password field or Secure Keyboard Entry is active, so Live will not type or press keys. Ask the user to take over.".into());
         }
-        TERMINALS.contains(&front_bundle?)
-            .then(|| "The app in front is a terminal or runs code. Live does not click, type or press keys in it. Open another app, or ask the user to do it.".into())
+        // The last look before each click and typed chunk: the full rules already ran for the action.
+        crate::policy::no_input_app(front_bundle?, "This app")
     }
 
     #[cfg(test)]
@@ -877,6 +1002,9 @@ mod platform {
         if event.is_null() { return; }
         unsafe {
             CGEventSetIntegerValueField(event, EVENT_SOURCE_USER_DATA, SYNTHETIC_MARKER);
+            // Before it is sent, so it can never be taken for the owner's.
+            if CGEventGetType(event) == KEY_DOWN { keys(|k, _| k.sent = k.sent.wrapping_add(1)); }
+            LAST_HEARD_MS.store(now_ms(), Ordering::Relaxed);
             CGEventPost(0, event);
             CFRelease(event);
         }
@@ -975,7 +1103,7 @@ mod platform {
         if crate::sys::can_paste(ask) {
             Ok(())
         } else {
-            Err("Allow Caprec under System Settings → Privacy & Security → Accessibility to let Live control the mouse and keyboard.".into())
+            Err("Allow Caprec under System Settings → Privacy & Security → Accessibility (\"System & App Protection Override\" on newer macOS) to let Live control the mouse and keyboard.".into())
         }
     }
 
@@ -1112,14 +1240,17 @@ mod platform {
         Ok(())
     }
 
-    /// macOS takes at most 20 UTF-16 units per key event; never split a surrogate pair (emoji).
+    /// The text as key events. Each printable ASCII character is a key of its own: Calculator and other
+    /// apps that read keys take only the first character of an event. Anything else may be part of a
+    /// longer sign (emoji), so it stays together, up to the 20 UTF-16 units macOS takes, and never
+    /// splits a surrogate pair. A line break stays with what is before it: alone it could act as Enter.
     fn utf16_chunks(text: &str, max: usize) -> Vec<Vec<u16>> {
         let mut chunks = vec![];
         let mut current: Vec<u16> = vec![];
         for c in text.chars() {
             let mut buf = [0u16; 2];
             let units = c.encode_utf16(&mut buf);
-            if current.len() + units.len() > max {
+            if !current.is_empty() && (c == ' ' || c.is_ascii_graphic() || current.len() + units.len() > max) {
                 chunks.push(std::mem::take(&mut current));
             }
             current.extend_from_slice(units);
@@ -1133,7 +1264,11 @@ mod platform {
     #[cfg(test)]
     pub(super) fn utf16_chunks_for_test(text: &str, max: usize) -> Vec<Vec<u16>> { utf16_chunks(text, max) }
 
-    pub fn type_text(text: &str) -> Result<(), String> {
+    pub fn pieces(text: &str) -> Vec<String> {
+        text.chars().collect::<Vec<_>>().chunks(60).map(|c| c.iter().collect()).collect()
+    }
+
+    pub fn type_text(text: &str, _layout: &super::Layout) -> Result<(), String> {
         for units in utf16_chunks(text, 20) {
             for down in [true, false] {
                 unsafe {
@@ -1226,219 +1361,8 @@ mod platform {
 }
 
 #[cfg(target_os = "linux")]
-mod platform {
-    use std::process::{Command, Stdio};
-
-    use super::{Button, chord_parts};
-
-    fn run(args: &[&str]) -> Result<String, String> {
-        let out = Command::new("xdotool").args(args).stdin(Stdio::null()).output()
-            .map_err(|_| "Live control on Linux needs xdotool installed.".to_string())?;
-        if !out.status.success() {
-            return Err("xdotool could not perform that action.".into());
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    }
-
-    pub(super) fn yield_focus() {}
-
-    pub(super) fn front_pid() -> Option<i32> { None }
-
-    pub(super) fn front_app() -> Option<String> {
-        run(&["getactivewindow", "getwindowclassname"]).ok().filter(|class| !class.is_empty())
-    }
-
-    pub(super) fn input_blocked() -> Option<String> {
-        // The window class, not the title: GNOME Terminal's title is just "user@host: ~".
-        let class = run(&["getactivewindow", "getwindowclassname"]).ok()?.to_ascii_lowercase();
-        ["terminal", "konsole", "xterm", "alacritty", "kitty", "tilix", "wezterm", "ghostty", "foot", "terminator", "code", "cursor"].iter()
-            .any(|t| class.contains(t))
-            .then(|| "The app in front is a terminal or runs code. Live does not click, type or press keys in it. Open another app, or ask the user to do it.".into())
-    }
-
-    pub(super) fn self_has_focus() -> bool {
-        run(&["getactivewindow", "getwindowname"]).is_ok_and(|title| title.to_ascii_lowercase().contains("caprec"))
-    }
-
-    pub fn ready(_ask: bool) -> Result<(), String> {
-        match Command::new("xdotool").arg("version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() {
-            Ok(s) if s.success() => Ok(()),
-            _ => Err("Live control on Linux needs xdotool installed.".into()),
-        }
-    }
-    /// Device pixels per logical point of the display Live acts on: xdotool works in pixels,
-    /// Live in the logical points Tauri reports (they differ on a HiDPI X11 desktop).
-    static SCALE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x3FF0_0000_0000_0000); // 1.0
-
-    pub fn set_pixel_scale(scale: f64) {
-        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-        SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn scale() -> f64 { f64::from_bits(SCALE.load(std::sync::atomic::Ordering::Relaxed)) }
-
-    pub fn cursor() -> Option<(f64, f64)> {
-        let text = run(&["getmouselocation", "--shell"]).ok()?;
-        let mut x = None;
-        let mut y = None;
-        for line in text.lines() {
-            if let Some(v) = line.strip_prefix("X=") { x = v.parse().ok(); }
-            if let Some(v) = line.strip_prefix("Y=") { y = v.parse().ok(); }
-        }
-        let k = scale();
-        x.zip(y).map(|(x, y): (f64, f64)| (x / k, y / k))
-    }
-    pub fn moved_away(expected: (f64, f64)) -> bool {
-        let Some(now) = cursor() else { return false };
-        ((now.0 - expected.0).powi(2) + (now.1 - expected.1).powi(2)).sqrt() > super::POINTER_TOLERANCE
-    }
-    pub fn recent_keyboard_input() -> bool { false }
-    pub(super) fn arm_takeover() {}
-    pub(super) fn took_over() -> bool { false }
-    pub fn move_to(point: (f64, f64)) -> Result<(), String> {
-        let k = scale();
-        run(&["mousemove", &format!("{:.0}", point.0 * k), &format!("{:.0}", point.1 * k)]).map(|_| ())
-    }
-    pub fn click(point: (f64, f64), button: Button, count: i64) -> Result<(), String> {
-        move_to(point)?;
-        let button = match button { Button::Left => "1", Button::Right => "3" };
-        run(&["click", "--repeat", &count.to_string(), "--delay", "60", button]).map(|_| ())
-    }
-    pub fn drag(from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
-        move_to(from)?;
-        run(&["mousedown", "1"])?;
-        for i in 1..=10 {
-            let t = f64::from(i) / 10.0;
-            move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t))?;
-            std::thread::sleep(std::time::Duration::from_millis(12));
-        }
-        run(&["mouseup", "1"]).map(|_| ())
-    }
-    pub fn scroll(dy: i64) -> Result<(), String> {
-        let button = if dy < 0 { "4" } else { "5" };
-        let times = ((dy.abs() as f64 / 100.0).ceil() as i64).clamp(1, 20);
-        run(&["click", "--repeat", &times.to_string(), button]).map(|_| ())
-    }
-    pub fn layout() -> super::Layout { super::Layout::new() }
-
-    pub fn press(chord: &str, _layout: &super::Layout) -> Result<(), String> {
-        let (flags, key) = chord_parts(chord)?;
-        let mut parts: Vec<String> = Vec::new();
-        if flags & super::FLAG_CONTROL != 0 { parts.push("ctrl".into()); }
-        if flags & super::FLAG_ALT != 0 { parts.push("alt".into()); }
-        if flags & super::FLAG_SHIFT != 0 { parts.push("shift".into()); }
-        let key = match key.as_str() {
-            "enter" | "return" => "Return".to_string(),
-            "escape" | "esc" => "Escape".to_string(),
-            "tab" => "Tab".to_string(),
-            "space" => "space".to_string(),
-            "backspace" => "BackSpace".to_string(),
-            "delete" => "Delete".to_string(),
-            "left" => "Left".to_string(),
-            "right" => "Right".to_string(),
-            "up" => "Up".to_string(),
-            "down" => "Down".to_string(),
-            "home" => "Home".to_string(),
-            "end" => "End".to_string(),
-            "pageup" => "Prior".to_string(),
-            "pagedown" => "Next".to_string(),
-            other => other.to_string(),
-        };
-        parts.push(key);
-        run(&["key", &parts.join("+")]).map(|_| ())
-    }
-    pub fn type_text(text: &str) -> Result<(), String> {
-        run(&["type", "--clearmodifiers", "--delay", "12", "--", text]).map(|_| ())
-    }
-    pub fn find_apps(query: &str) -> Result<Vec<String>, String> {
-        let mut names: Vec<String> = Vec::new();
-        let home = crate::settings::home();
-        let dirs = [
-            std::path::PathBuf::from("/usr/share/applications"),
-            std::path::PathBuf::from("/usr/local/share/applications"),
-            home.join(".local/share/applications"),
-        ];
-        for dir in dirs {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("desktop") { continue; }
-                let fallback = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-                let name = std::fs::read_to_string(&path).ok()
-                    .and_then(|text| text.lines().find_map(|line| {
-                        line.strip_prefix("Name=").map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
-                    }))
-                    .unwrap_or(fallback);
-                if !name.is_empty() { names.push(name); }
-            }
-        }
-        Ok(super::filter_apps(names, query))
-    }
-
-    fn desktop_id(name: &str) -> Option<String> {
-        let home = crate::settings::home();
-        let dirs = [
-            std::path::PathBuf::from("/usr/share/applications"),
-            std::path::PathBuf::from("/usr/local/share/applications"),
-            home.join(".local/share/applications"),
-        ];
-        let wanted = name.to_ascii_lowercase();
-        for dir in dirs {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("desktop") { continue; }
-                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-                let display = std::fs::read_to_string(&path).ok()
-                    .and_then(|text| text.lines().find_map(|line| line.strip_prefix("Name=").map(|v| v.trim().to_string())));
-                if stem.eq_ignore_ascii_case(&wanted) || display.is_some_and(|d| d.eq_ignore_ascii_case(name)) {
-                    return Some(stem);
-                }
-            }
-        }
-        None
-    }
-
-    pub fn open_app(name: &str) -> Result<(), String> {
-        let program = match name {
-            "calendar" => "gnome-calendar",
-            "mail" => "thunderbird",
-            "calculator" => "gnome-calculator",
-            "notes" => "gnome-text-editor",
-            "files" => "xdg-open",
-            "browser" => "xdg-open",
-            "settings" => "gnome-control-center",
-            "music" => "rhythmbox",
-            "camera" => "cheese",
-            "spotify" => "spotify",
-            "chrome" => "google-chrome",
-            "slack" => "slack",
-            "textedit" | "notepad" => "gedit",
-            other => {
-                return match desktop_id(other) {
-                    Some(id) => {
-                        let status = Command::new("gtk-launch").arg(&id).stdin(Stdio::null()).stdout(Stdio::null())
-                            .stderr(Stdio::null()).status().map_err(|_| "Could not start the app launcher.".to_string())?;
-                        if status.success() { Ok(()) } else { Err(format!("Could not open \"{other}\".")) }
-                    }
-                    None => Err(format!("No installed app matches \"{other}\". Use find_app to see what is installed.")),
-                };
-            }
-        };
-        let mut command = Command::new(program);
-        // Only the openers take an argument; the alias itself would open a file named "notes".
-        match name {
-            "files" => { command.arg(crate::settings::home().join("")); }
-            "browser" => { command.arg("https://www.google.com"); }
-            _ => {}
-        }
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .spawn().map_err(|_| "Could not open that app.".to_string())?;
-        // Reap it when it exits, so launches leave no zombie processes.
-        std::thread::spawn(move || { let _ = child.wait(); });
-        Ok(())
-    }
-}
+#[path = "control_linux.rs"]
+mod platform;
 
 #[cfg(test)]
 mod tests {
@@ -1556,6 +1480,15 @@ mod tests {
         assert!(chunks.iter().all(|c| String::from_utf16(c).is_ok()), "no chunk ends mid-pair");
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn each_plain_character_is_a_key_of_its_own() {
+        let keys = |text: &str| -> Vec<String> { platform::utf16_chunks_for_test(text, 20).iter().map(|c| String::from_utf16(c).unwrap()).collect() };
+        assert_eq!(keys("18*3="), ["1", "8", "*", "3", "="], "Calculator reads one character per key");
+        assert_eq!(keys("a\n\nb"), ["a\n\n", "b"], "a line break alone could act as Enter");
+        assert_eq!(keys("👩‍👩‍👧"), ["👩‍👩‍👧"], "a joined emoji stays whole");
+    }
+
     #[test]
     fn app_names_never_panic_or_take_paths() {
         assert_eq!(normalize_open("微信").as_deref(), Some("微信"));
@@ -1582,18 +1515,17 @@ mod tests {
     }
 
     #[test]
-    fn destructive_labels_and_chords_ask_first() {
-        for label in ["Send", "Send message", "Delete", "Move to Trash", "Buy now", "Pay $4", "Publish", "Post", "Commit changes", "Order", "Approve", "Allow", "Submit", "File > Move to Trash"] {
-            assert!(destructive(label), "{label}");
-        }
-        for safe in ["Search", "Save", "Open", "Reply", "Cancel", "Settings", "Preview", "Postman", "Next"] {
-            assert!(!destructive(safe), "{safe}");
-        }
-        assert!(destructive_chord("primary+backspace"));
-        assert!(destructive_chord("delete"));
-        assert!(destructive_chord("shift+Delete"));
-        assert!(!destructive_chord("enter"));
-        assert!(!destructive_chord("primary+s"));
+    fn keys_pressed_by_hand_are_told_from_our_own() {
+        let mut k = Keys { base: u32::MAX, sent: 0 };
+        assert!(!k.by_hand(u32::MAX, true));
+        k.sent += 2;
+        assert!(!k.by_hand(0, false), "one of ours counted, one on its way");
+        assert!(!k.by_hand(1, false), "both counted");
+        assert!(k.by_hand(2, false), "one more: the owner's");
+        assert!(!k.by_hand(2, false), "told once");
+        k.sent += 1;
+        assert!(!k.by_hand(2, true), "ours was dropped");
+        assert!(k.by_hand(3, false), "so it does not hide the owner's");
     }
 
     #[test]

@@ -122,7 +122,7 @@
       if (it.kind === 'video') {
         const th = card.querySelector('.thumb');
         card.onmouseenter = () => {
-          const v = Object.assign(document.createElement('video'), { muted: true, loop: true, autoplay: true, playsInline: true, src: fileSrc(it.path, it.modified) });
+          const v = Object.assign(document.createElement('video'), { muted: true, loop: true, autoplay: true, playsInline: true, src: videoSrc(it.path) });
           th.prepend(v);
         };
         card.onmouseleave = () => th.querySelector('video')?.remove();
@@ -160,7 +160,7 @@
     acts.set('print', image ? 'Print (⌘P)' : 'Only screenshots can be printed', image);
     if (it.kind === 'video') {
       const v = document.createElement('video');
-      v.controls = true; v.src = fileSrc(it.path, it.modified);
+      v.controls = true; v.src = videoSrc(it.path);
       v.onloadedmetadata = () => { $('#tStart').value = 0; $('#tEnd').value = v.duration.toFixed(1); };
       media.replaceChildren(v);
     } else {

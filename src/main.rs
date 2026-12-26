@@ -1,5 +1,14 @@
 //! Caprec: menu-bar screen capture for macOS and Linux (screenshots + annotation, recording, webcam, gallery).
 
+mod aim;
+mod draft;
+mod hands;
+mod policy;
+mod policy_apps;
+mod policy_sites;
+mod policy_words;
+mod screen;
+mod typed;
 mod ask;
 mod assistant;
 mod capture;
@@ -25,6 +34,10 @@ mod network;
 mod private;
 mod settings;
 mod share;
+#[cfg(target_os = "linux")]
+mod portal;
+#[cfg(target_os = "linux")]
+mod gnome;
 mod speak;
 mod transcribe;
 mod ui;
@@ -54,6 +67,8 @@ impl AppState {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    sys::prepare_environment();
     // `Caprec.app/Contents/MacOS/caprec --test-share`: check the sharing setup from a terminal.
     if env::args().nth(1).as_deref() == Some("--test-share") {
         let r = share::self_test();
@@ -88,12 +103,7 @@ fn run() {
                 let action = app.state::<AppState>().shortcuts.lock().unwrap()
                     .iter().find(|(s, _)| s == shortcut).map(|(_, a)| *a);
                 let pressed = event.state() == ShortcutState::Pressed;
-                match action {
-                    // Dictation also needs the release, for hold-to-talk.
-                    Some("dictate") => dictate::on_shortcut(app, pressed),
-                    Some(a) if pressed => menu_action(app, a),
-                    _ => {}
-                }
+                if let Some(a) = action { run_shortcut(app, a, pressed) }
             })
             .build())
         .manage(state)
@@ -108,7 +118,7 @@ fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, choose_folder,
-            assistant_ask, assistant_cancel, assistant_hide, assistant_listen_start, assistant_listen_finish, assistant_listen_cancel, assistant_listen_insights, assistant_listen_reveal,
+            assistant_ask, assistant_cancel, assistant_new_chat, assistant_hide, assistant_listen_start, assistant_listen_finish, assistant_listen_cancel, assistant_listen_insights, assistant_listen_reveal,
             live_start, live_stop, live_command, live_confirm, live_memory_info, live_memory_clear,
             list_captures, thumb, delete_capture, rename_capture, reveal, copy_capture, open_path, open_folder,
             trim_video, export_gif, transcribe_capture, test_whisper, ask_ai, share_capture, unshare_capture, copy_text, copy_capture_text, share_image_data, open_link, find_private, edit_image, read_image, save_image, copy_image_data,
@@ -153,6 +163,15 @@ fn run() {
         RunEvent::Exit => { listen::cancel(); live::stop(); assistant::cancel(u64::MAX); speak::stop(); capture::stop_now(app, true) }
         _ => {}
     });
+}
+
+fn run_shortcut(app: &AppHandle, action: &str, pressed: bool) {
+    match action {
+        // Dictation also needs the release, for hold-to-talk.
+        "dictate" => dictate::on_shortcut(app, pressed),
+        a if pressed => menu_action(app, a),
+        _ => {}
+    }
 }
 
 /// Everything the menu and the shortcuts can do.
@@ -246,8 +265,32 @@ fn register_shortcuts(app: &AppHandle) -> Result<(), String> {
     let s = app.state::<AppState>().settings();
     // Parsing first means a bad key never unregisters a shortcut that currently works.
     let parsed = parse_shortcuts(&configured_shortcuts(&s))?;
+    #[cfg(target_os = "linux")]
+    if sys::through_portal() { portal_shortcuts(app, &s); return Ok(()) }
     let old = app.state::<AppState>().shortcuts.lock().unwrap().clone();
     install_shortcuts(app, parsed, &old)
+}
+
+/// GNOME and KDE on Wayland give shortcuts through the desktop portal. The desktop keeps the keys the
+/// person confirmed, so a key changed in Caprec's Settings is changed in the desktop's settings too.
+#[cfg(target_os = "linux")]
+fn portal_shortcuts(app: &AppHandle, s: &Settings) {
+    let about = |action| match action {
+        "shot" => "Screenshot a region", "shot_full" => "Screenshot the whole screen", "shot_text" => "Copy the text in a region",
+        "record" => "Start or stop recording", "pause" => "Pause or resume the recording", "gallery" => "Open the gallery",
+        "dictate" => "Dictate", "speak" => "Read the selected text aloud", "shot_ask" => "Ask about a region",
+        "assistant" => "Show or hide the assistant", "assistant_ask" => "Ask the assistant", "live" => "Start or stop Live control",
+        "assistant_up" => "Move the assistant up", "assistant_down" => "Move the assistant down",
+        "assistant_left" => "Move the assistant left", "assistant_right" => "Move the assistant right",
+        other => other,
+    };
+    let wanted = configured_shortcuts(s).into_iter().filter(|(keys, _)| !keys.trim().is_empty())
+        .map(|(keys, id)| portal::Wanted { id, about: about(id), keys: portal::trigger(keys) }).collect();
+    let app = app.clone();
+    portal::listen_shortcuts(wanted, move |id, pressed| {
+        let (app2, id) = (app.clone(), id.to_string());
+        let _ = app.run_on_main_thread(move || run_shortcut(&app2, &id, pressed));
+    }, |e| notify(&format!("Shortcuts are off: {e}. The tray menu still works.")));
 }
 
 /// Install a fully parsed set, restoring the previous one if the OS refuses any registration.
@@ -400,11 +443,11 @@ fn assistant_listen_cancel(window: tauri::WebviewWindow) {
 // ---------- commands: Live control ----------
 
 #[tauri::command]
-fn live_start(window: tauri::WebviewWindow, id: u64, voice: bool) -> Result<(), String> {
+fn live_start(window: tauri::WebviewWindow, id: u64) -> Result<(), String> {
     if window.label() != "assistant" || !window.is_visible().unwrap_or(false) {
         return Err("Open the Assistant to start Live control.".into());
     }
-    live::start(window.app_handle(), id, voice)
+    live::start(window.app_handle(), id)
 }
 
 #[tauri::command]
@@ -448,6 +491,9 @@ async fn assistant_ask(app: AppHandle, id: u64, question: String, transcript: Op
 
 #[tauri::command]
 fn assistant_cancel(id: u64) { assistant::cancel(id) }
+
+#[tauri::command]
+fn assistant_new_chat() { assistant::new_chat() }
 
 #[tauri::command]
 fn assistant_hide(app: AppHandle) { ui::hide_assistant(&app) }

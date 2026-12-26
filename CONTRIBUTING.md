@@ -15,7 +15,9 @@ On Linux, install the packages listed under Linux in the README instead of the
 Xcode tools and Apple targets; `scripts/build-ffmpeg.sh` is not needed there.
 Platform code lives in `src/mac.rs` and `src/linux.rs`, which offer the same
 functions; `xvfb-run -a cargo test -- --ignored live_x11` checks screenshots and
-recording on a virtual display.
+recording on a virtual display. `tests/gnome/run.sh` starts a real GNOME Shell without a screen, with its own
+home folder, and checks Live control's hands there: run it after touching `linux/gnome-extension`,
+`src/gnome.rs`, `src/control_linux.rs` or `src/portal.rs`.
 
 For camera background blur and capture/encoding features, prepare the ignored
 build assets with:

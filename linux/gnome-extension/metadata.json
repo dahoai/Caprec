@@ -1,0 +1,8 @@
+{
+  "uuid": "caprec@daho.ai",
+  "name": "Caprec Live control",
+  "description": "Tells Caprec, and no other program, which windows are on screen and which one is in front, so Live control can keep out of terminals and password managers on Wayland. It reads no window contents and presses nothing.",
+  "url": "https://github.com/dahoai/Caprec",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "program": "/usr/bin/caprec"
+}

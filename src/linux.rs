@@ -1,12 +1,13 @@
 //! Linux calls, with the same functions as `mac.rs`. Everything goes through common desktop tools,
 //! so nothing is linked in:
 //! - screenshots: ffmpeg's x11grab on X11 (Caprec's own overlay picks the region); on Wayland,
-//!   grim + slurp (Sway, Hyprland and other wlroots desktops), gnome-screenshot or spectacle
-//! - recording: ffmpeg x11grab + PulseAudio/PipeWire on X11; wf-recorder on wlroots Wayland
+//!   grim + slurp (Sway, Hyprland and other wlroots desktops) or the desktop portal (GNOME, KDE)
+//! - recording: ffmpeg x11grab + PulseAudio/PipeWire on X11; on Wayland, wf-recorder (wlroots) or
+//!   the portal's video through GStreamer
 //! - microphones: PulseAudio/PipeWire sources (`pactl`)
 //! - clipboard: Caprec's own GTK clipboard (wl-copy first on Wayland, which works without a focused
 //!   window; xclip or xsel if GTK can't), wl-paste / xclip to read the selection
-//! - typing ⌘V's equivalent, Ctrl+V: xdotool on X11, wtype on Wayland
+//! - typing ⌘V's equivalent, Ctrl+V: xdotool on X11; wtype or the desktop portal on Wayland
 //! - text in images: tesseract
 //! - notifications: notify-send; Trash: gio (or the freedesktop Trash folder); login: ~/.config/autostart
 
@@ -22,17 +23,51 @@ use tauri::AppHandle;
 use crate::capture::{ffmpeg_bin, Mic, Rect, Shot};
 
 /// What to check when capture fails, for error messages.
-pub const SCREEN_HINT: &str = "on Wayland, Caprec needs grim and slurp (wlroots), gnome-screenshot or spectacle for screenshots, and wf-recorder (wlroots) or an X11 session to record";
+pub const SCREEN_HINT: &str = "on Wayland, allow Caprec to capture the screen when the desktop asks; Sway and Hyprland need grim, slurp and wf-recorder";
 pub const MIC_HINT: &str = "Check the microphone in Settings > Recording and in your sound settings.";
 pub const PASTE_HINT: &str = "Dictation copied: press Ctrl+V. To paste automatically, install xdotool (X11) or wtype (Wayland)";
 /// Recordings are written in segments of this type (it survives an interrupted recorder), then
 /// joined into an .mp4.
 pub const SEGMENT_EXT: &str = "mkv";
 
-fn wayland() -> bool {
+pub fn wayland() -> bool {
     env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
         || env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
 }
+
+/// Wayland desktops that let no app read the screen directly: capture goes through the desktop
+/// portal. Sway, Hyprland and the like have grim and wf-recorder instead.
+pub fn through_portal() -> bool {
+    wayland() && !(has("grim") && has("slurp") && !env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("GNOME") || d.contains("KDE")))
+}
+
+/// Settings GTK and WebKit only read from the environment. Call first in main, before any thread.
+pub fn prepare_environment() {
+    // WebKit plays videos through GStreamer, which reads Tauri's asset: addresses only when they are
+    // allowed and with the plugin the packages put next to the program (/usr/lib/Caprec).
+    if env::var_os("WEBKIT_GST_ALLOWED_URI_PROTOCOLS").is_none() {
+        // SAFETY: nothing else runs yet that could read the environment (here and below).
+        unsafe { env::set_var("WEBKIT_GST_ALLOWED_URI_PROTOCOLS", "asset") }
+    }
+    let plugins = env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join("lib/Caprec/gstreamer-1.0"))).filter(|p| p.is_dir());
+    if let Some(ours) = plugins {
+        let others = env::var_os("GST_PLUGIN_PATH").unwrap_or_default();
+        let all = std::iter::once(ours).chain(env::split_paths(&others).filter(|p| !p.as_os_str().is_empty()));
+        if let Ok(all) = env::join_paths(all) { unsafe { env::set_var("GST_PLUGIN_PATH", all) } }
+    }
+    choose_window_system();
+}
+
+/// GNOME and KDE let no Wayland app place its own windows or keep them on top, which the region
+/// picker, recording controls and dictation pill need: there Caprec's windows run on XWayland.
+/// GDK_BACKEND, when set, wins.
+fn choose_window_system() {
+    if through_portal() && env::var_os("GDK_BACKEND").is_none() && env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+        unsafe { env::set_var("GDK_BACKEND", "x11") }
+    }
+}
+
+fn windows_on_x11() -> bool { !wayland() || env::var("GDK_BACKEND").is_ok_and(|b| b == "x11") }
 
 /// True when `cmd` is an executable on PATH.
 fn has(cmd: &str) -> bool {
@@ -66,7 +101,10 @@ pub fn notify(msg: &str) {
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// Remember the app, so the clipboard can be reached from any thread.
-pub fn init(app: &AppHandle) { let _ = APP.set(app.clone()); }
+pub fn init(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    if through_portal() && let Err(e) = crate::portal::introduce(&app.config().identifier) { eprintln!("caprec: {e}") }
+}
 
 /// Run `f` with Caprec's own GTK clipboard, on the main thread. GTK keeps serving the content while
 /// Caprec runs and hands it to the desktop's clipboard manager, so no helper program is needed.
@@ -107,11 +145,11 @@ fn clip_tool(data: &[u8], mime: Option<&str>) -> bool {
     child.wait().is_ok_and(|s| s.success())
 }
 
-/// Put `data` on the clipboard and say whether it worked. On Wayland, wl-copy goes first: GTK can
-/// only set the clipboard there while one of Caprec's windows has focus, and a hotkey or the tray
-/// menu gives it none. On X11, Caprec's own clipboard always works.
+/// Put `data` on the clipboard and say whether it worked. With Wayland windows, wl-copy goes first:
+/// GTK can only set the clipboard there while one of Caprec's windows has focus, and a hotkey or the
+/// tray menu gives it none. With X11 windows, Caprec's own clipboard always works.
 fn clip(data: &[u8], mime: Option<&str>, gtk_way: impl FnOnce(&gtk::Clipboard) -> bool + Send + 'static) -> bool {
-    let tool_first = wayland() && has("wl-copy");
+    let tool_first = !windows_on_x11() && has("wl-copy");
     let copied = (tool_first && clip_tool(data, mime)) || gtk_clip(gtk_way) || (!tool_first && clip_tool(data, mime));
     if !copied { eprintln!("caprec: could not copy to the clipboard") }
     copied
@@ -170,8 +208,8 @@ pub fn reveal(p: &Path) -> Result<(), String> {
 
 // ---------- capture ----------
 
-/// On X11 Caprec's overlay picks the screenshot region (there is no system picker to rely on).
-pub fn pick_region_in_overlay() -> bool { !wayland() }
+/// Caprec's overlay picks the screenshot region, except on wlroots desktops, where slurp does.
+pub fn pick_region_in_overlay() -> bool { !wayland() || through_portal() }
 
 /// A rectangle in device pixels, with an even width and height (H.264 needs them).
 fn pixels(r: Rect, scale: f64) -> (i64, i64, i64, i64) {
@@ -207,24 +245,95 @@ pub fn screenshot(kind: &Shot, screen: Option<Rect>, scale: f64, file: &Path) {
         ok(cmd.args(["-i", &input, "-frames:v", "1"]).arg(file));
         return;
     }
-    if has("grim") && (!region || has("slurp")) {
-        let geo = if region {
-            match output(&mut Command::new("slurp")) { Some(g) if !g.trim().is_empty() => Some(g.trim().to_string()), _ => return }
-        } else {
-            screen.map(geometry)
-        };
-        let mut cmd = Command::new("grim");
-        if let Some(g) = geo { cmd.args(["-g", &g]); }
-        ok(cmd.arg(file));
-    } else if has("gnome-screenshot") {
-        ok(Command::new("gnome-screenshot").arg(if region { "-a" } else { "-d0" }).arg("-f").arg(file));
-    } else if has("spectacle") {
-        ok(Command::new("spectacle").args(["-b", "-n", if region { "-r" } else { "-m" }, "-o"]).arg(file));
+    if through_portal() {
+        if let Err(e) = portal_screenshot(screen, scale, file) {
+            eprintln!("caprec: screenshot: {e}");
+            // A missing picture says nothing by itself for these two.
+            if matches!(kind, Shot::Text | Shot::Ask) && e != "cancelled" { crate::capture::notify(&format!("Screenshot failed: {e}")) }
+        }
+        return;
     }
+    let geo = if region {
+        match output(&mut Command::new("slurp")) { Some(g) if !g.trim().is_empty() => Some(g.trim().to_string()), _ => return }
+    } else {
+        screen.map(geometry)
+    };
+    let mut cmd = Command::new("grim");
+    if let Some(g) = geo { cmd.args(["-g", &g]); }
+    ok(cmd.arg(file));
+}
+
+/// One picture out of the portal's video, cut to `rect`. The portal has a Screenshot call too, but
+/// GNOME only lets the app in front ask for that, and Caprec is behind the app being captured.
+fn portal_screenshot(rect: Option<Rect>, scale: f64, file: &Path) -> Result<(), String> {
+    let rect = rect.ok_or("no monitor found")?;
+    let asked = std::time::Instant::now();
+    let (mut cast, crop) = share_screen(rect, scale, false)?;
+    // The desktop's window was up: let it leave the screen.
+    if asked.elapsed() > Duration::from_secs(1) { thread::sleep(Duration::from_millis(500)) }
+    let remote = cast.remote.take().ok_or("no video")?;
+    let mut child = Command::new("gst-launch-1.0")
+        .args(["-q", "pipewiresrc", "fd=0", &format!("path={}", cast.node), "num-buffers=1", "always-copy=true", "!"]).args(crop)
+        .args(["!", "videoconvert", "!", "pngenc", "!", "filesink"]).arg(format!("location={}", file.display()))
+        .stdin(Stdio::from(remote)).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    let done = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            _ => { let _ = child.kill(); let _ = child.wait(); break false }
+        }
+    };
+    if done && file.metadata().is_ok_and(|m| m.len() > 0) { return Ok(()) }
+    let _ = fs::remove_file(file);
+    Err("no picture came from the desktop".into())
+}
+
+/// Share the monitor that holds `rect`, and the GStreamer steps that cut its video to `rect`.
+fn share_screen(rect: Rect, scale: f64, pointer: bool) -> Result<(crate::portal::Cast, Vec<String>), String> {
+    if !has("gst-launch-1.0") { return Err("install gstreamer1.0-tools, -pipewire, -plugins-good, -plugins-ugly and -libav".into()) }
+    let monitor = monitor_corner(rect);
+    let cast = crate::portal::start_cast(monitor, pointer)?;
+    let Some(steps) = crop_steps(rect, cast.position, cast.size, scale) else {
+        crate::portal::forget_screen(monitor);
+        return Err("the screen you shared is not the one with that area: try again and pick that screen".into());
+    };
+    Ok((cast, steps))
+}
+
+/// The corner of the monitor under the middle of `r`, in points.
+fn monitor_corner(r: Rect) -> (i32, i32) {
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    APP.get().and_then(|a| a.available_monitors().ok()).unwrap_or_default().iter().find_map(|m| {
+        let (p, z) = (m.position().to_logical::<f64>(m.scale_factor()), m.size().to_logical::<f64>(m.scale_factor()));
+        (x >= p.x && y >= p.y && x < p.x + z.width && y < p.y + z.height).then(|| (p.x.round() as i32, p.y.round() as i32))
+    }).unwrap_or((0, 0))
 }
 
 /// Linux has no in-process ScreenCaptureKit still; Live uses the existing capture tools.
-pub fn live_jpeg(_screen: Rect, _max_px: u32) -> Option<Vec<u8>> { None }
+pub fn live_jpeg(_screen: Rect, _max_px: u32, _quality: f64, _hidden: &[i32]) -> Option<Vec<u8>> { None }
+
+/// How far two pictures differ around a place, in grey levels from 0 to 255. Places and sizes are fractions.
+pub fn patch_difference(a: &[u8], b: &[u8], center: (f64, f64), half: (f64, f64)) -> Option<f64> {
+    use gtk::gdk_pixbuf::{PixbufLoader, prelude::*};
+    const SIDE: i32 = 64;
+    let grey = |bytes: &[u8]| -> Option<Vec<f64>> {
+        let loader = PixbufLoader::new();
+        let written = loader.write(bytes);
+        loader.close().ok()?;
+        written.ok()?;
+        let picture = loader.pixbuf()?;
+        let (w, h) = (f64::from(picture.width()), f64::from(picture.height()));
+        let (left, top) = (((center.0 - half.0) * w).max(0.0) as i32, ((center.1 - half.1) * h).max(0.0) as i32);
+        let (right, bottom) = (((center.0 + half.0) * w).min(w) as i32, ((center.1 + half.1) * h).min(h) as i32);
+        if right <= left || bottom <= top { return None }
+        let patch = picture.new_subpixbuf(left, top, right - left, bottom - top).scale_simple(SIDE, SIDE, gtk::gdk_pixbuf::InterpType::Bilinear)?;
+        let (row, step, data) = (patch.rowstride() as usize, patch.n_channels() as usize, patch.read_pixel_bytes());
+        Some((0..SIDE as usize).flat_map(|y| (0..SIDE as usize).map(move |x| y * row + x * step)).map(|i| data[i..i + 3].iter().map(|v| f64::from(*v)).sum::<f64>() / 3.0).collect())
+    };
+    let (a, b) = (grey(a)?, grey(b)?);
+    Some(a.iter().zip(&b).map(|(a, b)| (a - b).abs()).sum::<f64>() / a.len() as f64)
+}
 
 /// Scale an already-captured private assistant image to at most 2,000 px on its longest side and
 /// JPEG-encode it through Caprec's existing ffmpeg path. Small images are not enlarged.
@@ -243,12 +352,9 @@ pub fn assistant_jpeg(raw: &Path, scaled: &Path) -> Result<(), String> {
     }
 }
 
-/// X11's `x11grab` and Wayland's `grim -g` both capture exactly the requested rectangle. The
-/// `gnome-screenshot` and `spectacle` fallbacks capture a whole screen or the whole desktop, so an
-/// assistant Ask must not use them.
-pub fn assistant_capture_honors_rect() -> bool {
-    !wayland() || has("grim")
-}
+/// Every way of capturing here takes exactly the requested rectangle; the portal's video holds one
+/// monitor only, and an area outside it is refused.
+pub fn assistant_capture_honors_rect() -> bool { true }
 
 /// Start recording `rect` into `file`. `mic`: None = no microphone, Some(None) = the default input,
 /// Some(Some(name)) = that PulseAudio/PipeWire source. SIGINT makes the recorder finish its file.
@@ -256,9 +362,10 @@ pub fn assistant_capture_honors_rect() -> bool {
 /// `clicks_in_halo`), so `_clicks` is unused here.
 pub fn recorder(rect: Rect, mic: Option<Option<&str>>, system_audio: bool, _clicks: bool, scale: f64, file: &Path) -> std::io::Result<Child> {
     let mic_source = mic.map(|m| m.unwrap_or("default").to_string());
+    if through_portal() { return portal_recorder(rect, mic, system_audio, scale, file) }
     if wayland() {
         if !has("wf-recorder") {
-            return Err(std::io::Error::other("recording on Wayland needs wf-recorder (Sway, Hyprland, other wlroots desktops); on GNOME or KDE, log in to an X11 session to record"));
+            return Err(std::io::Error::other("recording on Wayland on this desktop needs wf-recorder"));
         }
         // wf-recorder takes one audio input: the microphone, else the system sound.
         let mut cmd = Command::new("wf-recorder");
@@ -284,6 +391,51 @@ pub fn recorder(rect: Rect, mic: Option<Option<&str>>, system_audio: bool, _clic
     cmd.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p"]);
     if !tracks.is_empty() { cmd.args(["-c:a", "aac", "-b:a", "160k"]); }
     cmd.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+}
+
+/// Record the portal's video of a monitor, cut to `rect`, with GStreamer (`gst-launch-1.0 -e` finishes
+/// the file on SIGINT). The portal's PipeWire connection is handed over as standard input. The
+/// microphone and the system sound are separate tracks, as with ffmpeg on X11.
+fn portal_recorder(rect: Rect, mic: Option<Option<&str>>, system_audio: bool, scale: f64, file: &Path) -> std::io::Result<Child> {
+    let fail = std::io::Error::other::<String>;
+    let (mut cast, crop) = share_screen(rect, scale, true).map_err(fail)?;
+    let remote = cast.remote.take().ok_or_else(|| fail("no video".into()))?;
+    let mut cmd = Command::new("gst-launch-1.0");
+    // keepalive-time repeats the last picture while nothing moves on screen, so time keeps running.
+    cmd.args(["-q", "-e", "pipewiresrc", "fd=0", &format!("path={}", cast.node), "do-timestamp=true", "keepalive-time=33", "always-copy=true",
+        "!", "queue", "!", "videorate", "!", "video/x-raw,framerate=30/1",
+        "!"]).args(crop).args(["!", "videoconvert", "!", "video/x-raw,format=I420",
+        "!", "x264enc", "speed-preset=ultrafast", "pass=qual", "quantizer=18", "key-int-max=60", "!", "queue", "!", "mux."]);
+    let default_mic = String::new(); // no device property: PulseAudio's default input
+    let sources = [mic.map(|m| m.map_or(default_mic, str::to_string)), system_audio.then(|| "@DEFAULT_MONITOR@".to_string())];
+    for device in sources.into_iter().flatten() {
+        cmd.args(["pulsesrc", "do-timestamp=true"]);
+        if !device.is_empty() { cmd.arg(format!("device={device}")); }
+        cmd.args(["!", "queue", "!", "audioconvert", "!", "audioresample", "!", "avenc_aac", "bitrate=160000", "!", "aacparse", "!", "queue", "!", "mux."]);
+    }
+    cmd.args(["matroskamux", "name=mux", "!", "filesink"]).arg(format!("location={}", file.display()));
+    let child = cmd.stdin(Stdio::from(remote)).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn()?;
+    crate::portal::hold_for_recording(cast);
+    Ok(child)
+}
+
+/// The video is first scaled to the size `crop_edges` counts in. That changes nothing at 100% or 200%;
+/// at 125% the desktop's video has fewer pixels than GTK, which only knows whole scales, says.
+fn crop_steps(r: Rect, position: (i32, i32), size: (i32, i32), scale: f64) -> Option<Vec<String>> {
+    let [left, top, right, bottom] = crop_edges(r, position, size, scale)?;
+    let whole = |v: i32| (f64::from(v) * scale).round() as i64;
+    let caps = format!("video/x-raw,width={},height={},pixel-aspect-ratio=1/1", whole(size.0), whole(size.1));
+    Some(["videoscale", "!", &caps, "!", "videocrop", &format!("left={left}"), &format!("top={top}"),
+        &format!("right={right}"), &format!("bottom={bottom}")].map(String::from).to_vec())
+}
+
+/// Pixels to cut from each side (left, top, right, bottom) of a monitor's video to leave `r`; None
+/// when `r` is not on that monitor.
+fn crop_edges(r: Rect, position: (i32, i32), size: (i32, i32), scale: f64) -> Option<[i64; 4]> {
+    let (x, y, w, h) = pixels(Rect { x: r.x - f64::from(position.0), y: r.y - f64::from(position.1), ..r }, scale);
+    let whole = |v: i32| (f64::from(v) * scale).round() as i64;
+    let edges = [x, y, whole(size.0) - x - w, whole(size.1) - y - h];
+    edges.iter().all(|e| *e >= 0).then_some(edges)
 }
 
 /// True when clicks can be shown by Caprec's halo window during a recording: on X11, where any app
@@ -387,8 +539,13 @@ fn autostart_file() -> PathBuf {
         .unwrap_or_else(|| crate::settings::home().join(".config")).join("autostart/caprec.desktop")
 }
 
+/// The program to start Caprec with. An AppImage runs from a temporary mount: the .AppImage file itself.
+pub fn program() -> std::io::Result<PathBuf> {
+    env::var_os("APPIMAGE").map(PathBuf::from).map(Ok).unwrap_or_else(env::current_exe)
+}
+
 /// Quote a path for a .desktop file's Exec line.
-fn desktop_quote(s: &str) -> String {
+pub fn desktop_quote(s: &str) -> String {
     let mut q = String::from("\"");
     for c in s.chars() {
         if matches!(c, '"' | '`' | '$' | '\\') { q.push('\\') }
@@ -405,8 +562,7 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
         if f.exists() { fs::remove_file(&f).map_err(|e| e.to_string())? }
         return Ok(());
     }
-    // An AppImage runs from a temporary mount; start the .AppImage file itself.
-    let exe = env::var_os("APPIMAGE").map(PathBuf::from).map(Ok).unwrap_or_else(env::current_exe).map_err(|e| e.to_string())?;
+    let exe = program().map_err(|e| e.to_string())?;
     if exe.components().any(|c| c.as_os_str() == "target") { return Ok(()) }
     let entry = format!("[Desktop Entry]\nType=Application\nName=Caprec\nComment=Screenshots and screen recording\nExec={}\nIcon=caprec\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         desktop_quote(&exe.display().to_string()));
@@ -439,7 +595,9 @@ fn trash_by_hand(p: &Path) -> std::io::Result<()> {
     let full = p.canonicalize()?;
     fs::write(info.join(format!("{pick}.trashinfo")),
         format!("[Trash Info]\nPath={}\nDeletionDate={when}\n", crate::ui::enc(&full.display().to_string())))?;
-    fs::rename(&full, files.join(&pick))
+    let dest = files.join(&pick);
+    // A file on another disk cannot be renamed into the Trash: copy it, then remove it.
+    fs::rename(&full, &dest).or_else(|_| fs::copy(&full, &dest).and_then(|_| fs::remove_file(&full)))
 }
 
 // ---------- text recognition ----------
@@ -525,10 +683,14 @@ pub fn warm_up_text() {}
 
 /// Typing Ctrl+V into other apps needs xdotool (X11) or wtype (Wayland). `_ask` is for macOS's
 /// Accessibility prompt.
-pub fn can_paste(_ask: bool) -> bool { if wayland() { has("wtype") } else { has("xdotool") } }
+pub fn can_paste(_ask: bool) -> bool { if through_portal() { true } else if wayland() { has("wtype") } else { has("xdotool") } }
 
 /// Press Ctrl+V in the focused app.
 pub fn press_paste() {
+    if through_portal() {
+        if let Err(e) = crate::portal::paste() { crate::capture::notify(&format!("Copied: press Ctrl+V. Caprec could not paste it ({e})")) }
+        return;
+    }
     if wayland() {
         ok(Command::new("wtype").args(["-M", "ctrl", "v", "-m", "ctrl"]));
     } else {
@@ -545,6 +707,17 @@ mod tests {
         assert_eq!(pixels(Rect { x: 10.0, y: 20.0, w: 101.0, h: 51.0 }, 1.0), (10, 20, 100, 50));
         assert_eq!(pixels(Rect { x: 10.0, y: 20.0, w: 100.0, h: 50.0 }, 2.0), (20, 40, 200, 100));
         assert_eq!(geometry(Rect { x: 10.4, y: 0.6, w: 99.5, h: 50.0 }), "10,1 100x50");
+    }
+
+    #[test]
+    fn a_region_is_cut_out_of_its_monitor() {
+        let r = Rect { x: 1930.0, y: 20.0, w: 100.0, h: 50.0 };
+        assert_eq!(crop_edges(r, (1920, 0), (1920, 1080), 1.0), Some([10, 20, 1810, 1010]));
+        assert_eq!(crop_edges(r, (1920, 0), (1920, 1080), 2.0), Some([20, 40, 3620, 2020]));
+        assert_eq!(crop_edges(r, (0, 0), (1920, 1080), 1.0), None, "another monitor");
+        // 125%: the video is 1920x1080, the monitor 1536x864 points, and GTK says scale 2.
+        let steps = crop_steps(Rect { x: 10.0, y: 20.0, w: 200.0, h: 100.0 }, (0, 0), (1536, 864), 2.0).unwrap().join(" ");
+        assert_eq!(steps, "videoscale ! video/x-raw,width=3072,height=1728,pixel-aspect-ratio=1/1 ! videocrop left=20 top=40 right=2652 bottom=1488");
     }
 
     #[test]
@@ -624,6 +797,35 @@ mod tests {
         assert!(copy_to_clipboard(&png));
         assert!(read_clipboard("image/png").starts_with(b"\x89PNG"));
         let _ = fs::remove_file(png);
+    }
+
+    /// Live, on GNOME or KDE with Wayland: `cargo test -- --ignored live_portal`. The desktop asks
+    /// which screen to share the first time: allow it.
+    #[test]
+    #[ignore]
+    fn live_portal_screenshot_and_recording() {
+        assert!(through_portal(), "run on GNOME or KDE with Wayland");
+        // Ask as Caprec itself: the terminal running the tests may already be allowed.
+        crate::portal::introduce("ai.daho.caprec").unwrap();
+        let dir = env::temp_dir().join(format!("caprec-portal-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let r = Rect { x: 10.0, y: 10.0, w: 321.0, h: 201.0 };
+        let probe = |f: &Path| String::from_utf8_lossy(&Command::new(ffmpeg_bin()).arg("-i").arg(f).output().unwrap().stderr).into_owned();
+        let shot = dir.join("shot.png");
+        screenshot(&Shot::FullScreen, Some(r), 1.0, &shot);
+        assert!(probe(&shot).contains("320x200"), "{}", probe(&shot));
+        let seg = dir.join(format!("seg000.{SEGMENT_EXT}"));
+        let mut child = recorder(r, Some(None), true, false, 1.0, &seg).unwrap();
+        thread::sleep(Duration::from_secs(4));
+        assert!(child.try_wait().unwrap().is_none(), "recorder still running");
+        ok(Command::new("kill").args(["-INT", &child.id().to_string()]));
+        let _ = child.wait();
+        crate::portal::end_recording();
+        let info = probe(&seg);
+        assert!(info.contains("Video: h264") && info.contains("320x200"), "{info}");
+        assert_eq!(info.matches("Audio: aac").count(), 2, "{info}");
+        assert!(info.contains("Duration: 00:00:03") || info.contains("Duration: 00:00:04"), "{info}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Live, on an X11 display (CI uses Xvfb): `cargo test -- --ignored live_x11`

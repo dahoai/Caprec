@@ -88,13 +88,13 @@ pub fn start(app: &AppHandle, id: u64) -> Result<(), String> {
     if capture::state(app).is_some() || dictate::recording() {
         return Err("Stop recording or dictating before listening.".into());
     }
-    if crate::live::hearing() {
+    if crate::live::running() {
         return Err("Stop Live control before listening.".into());
     }
     let settings = app.state::<AppState>().settings();
     let stt = settings.endpoint(crate::settings::Job::Stt);
     if stt.is_none() && !crate::transcribe::is_set(&settings) {
-        return Err("Set up speech to text first: add your API key in Settings → AI, or download a Whisper model.".into());
+        return Err("Set up speech to text first: download Parakeet in Settings → Transcription (free, no key), or add an API key.".into());
     }
     let mut desktop = desktop_command()?;
     let mut mic = Command::new(capture::ffmpeg_bin());

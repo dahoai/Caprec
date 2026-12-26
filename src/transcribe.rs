@@ -29,8 +29,19 @@ const EXTRA_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"
 /// OpenAI-compatible servers take up to 25 MB, about 13 minutes of 16 kHz WAV.
 const SERVER_LIMIT: u64 = 24_000_000;
 
-/// True when a Whisper model is set, so local transcription should be used.
-pub fn is_set(s: &Settings) -> bool { !s.whisper_model.trim().is_empty() }
+/// The chosen model; with none chosen and no speech server set up, Parakeet once it is downloaded.
+/// None: no local transcription.
+fn chosen(s: &Settings) -> Option<PathBuf> {
+    let server = s.endpoint(crate::settings::Job::Stt).is_some();
+    choose(&s.whisper_model, crate::parakeet::dir(), |d| !server && crate::parakeet::is_install(d))
+}
+
+fn choose(model: &str, parakeet: PathBuf, installed: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    if model.trim().is_empty() { installed(&parakeet).then_some(parakeet) } else { Some(expand(model)) }
+}
+
+/// True when this computer can transcribe by itself.
+pub fn is_set(s: &Settings) -> bool { chosen(s).is_some() }
 
 fn expand(p: &str) -> PathBuf {
     match p.trim().strip_prefix("~/") { Some(rest) => home().join(rest), None => PathBuf::from(p.trim()) }
@@ -57,8 +68,7 @@ pub fn program(s: &Settings) -> Result<PathBuf, String> {
 
 /// The model file (or Parakeet install), checked.
 fn model(s: &Settings) -> Result<PathBuf, String> {
-    if !is_set(s) { return Err("download a Whisper or Parakeet model in Settings > Transcription".into()) }
-    let m = expand(&s.whisper_model);
+    let m = chosen(s).ok_or("download a Whisper or Parakeet model in Settings > Transcription")?;
     if m.is_file() || crate::parakeet::is_install(&m) { Ok(m) } else { Err(format!("the speech model {} is missing", m.display())) }
 }
 
@@ -301,7 +311,7 @@ pub fn clean_partial_downloads() {
 /// cas-bridge.xethub.hf.co, cdn-lfs.hf.co… the name changes over time), so any https host under
 /// hf.co or huggingface.co is accepted. The host is a second line of defence: the SHA-256 check
 /// is what proves the file is the pinned one.
-fn redirect_ok(location: &str) -> bool {
+pub(crate) fn redirect_ok(location: &str) -> bool {
     let Ok(uri) = location.parse::<ureq::http::Uri>() else { return false };
     let host = uri.host().unwrap_or_default().to_ascii_lowercase();
     uri.scheme_str() == Some("https") && uri.port().is_none()
@@ -376,6 +386,14 @@ mod tests {
     }
 
     #[test]
+    fn a_downloaded_parakeet_needs_no_choice() {
+        let dir = || PathBuf::from("/s/parakeet");
+        assert_eq!(choose(" ", dir(), |_| true), Some(dir()));
+        assert_eq!(choose("", dir(), |_| false), None);
+        assert_eq!(choose("/m/ggml.bin", dir(), |_| true), Some("/m/ggml.bin".into()), "a choice wins");
+    }
+
+    #[test]
     fn languages() {
         let mut s = Settings::default();
         assert_eq!(language(&s), "auto");
@@ -416,9 +434,7 @@ mod tests {
         let s = Settings { whisper_model: "/nowhere/ggml.bin".into(), whisper_bin: "/nowhere/whisper-cli".into(), ..Default::default() };
         assert!(program(&s).unwrap_err().contains("/nowhere/whisper-cli"));
         assert!(model(&s).unwrap_err().contains("missing"));
-        assert!(model(&Settings::default()).is_err());
     }
-
 
     #[test]
     fn model_table_is_sound() {

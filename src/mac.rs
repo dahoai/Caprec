@@ -30,7 +30,7 @@ use crate::capture::{Mic, Rect, Shot};
 /// Where a permission is turned on, for error messages.
 pub const SCREEN_HINT: &str = "allow Caprec under Screen & System Audio Recording";
 pub const MIC_HINT: &str = "Allow Caprec under Privacy & Security > Microphone.";
-pub const PASTE_HINT: &str = "Dictation copied: press ⌘V. To paste automatically, allow Caprec under Privacy & Security > Accessibility";
+pub const PASTE_HINT: &str = "Dictation copied: press ⌘V. To paste automatically, allow Caprec under Privacy & Security > Accessibility (\"System & App Protection Override\" on newer macOS)";
 /// Recordings are written in segments of this type, then joined into an .mp4.
 pub const SEGMENT_EXT: &str = "mov";
 
@@ -188,12 +188,12 @@ unsafe fn apply_dark_appearance(view: *mut AnyObject) {
 }
 
 /// One display as JPEG bytes at most `max_px` on its longest side, captured in-process with
-/// ScreenCaptureKit (macOS 14+) and excluding Caprec's own windows. None when unavailable or
+/// ScreenCaptureKit (macOS 14+), leaving out Caprec's own windows and those of the `hidden` processes. None when unavailable or
 /// failed, so Live falls back to `screencapture` + `sips`.
-pub fn live_jpeg(screen: Rect, max_px: u32) -> Option<Vec<u8>> {
+pub fn live_jpeg(screen: Rect, max_px: u32, quality: f64, hidden: &[i32]) -> Option<Vec<u8>> {
     unsafe extern "C" {
         fn caprec_live_capture_available() -> i32;
-        fn caprec_live_capture(x: f64, y: f64, w: f64, h: f64, max_px: u32, out: *mut *mut u8, out_len: *mut usize) -> i32;
+        fn caprec_live_capture(x: f64, y: f64, w: f64, h: f64, max_px: u32, quality: f64, hidden: *const i32, hidden_count: usize, out: *mut *mut u8, out_len: *mut usize) -> i32;
         fn caprec_live_free(ptr: *mut u8);
     }
     if unsafe { caprec_live_capture_available() } != 1 {
@@ -202,7 +202,7 @@ pub fn live_jpeg(screen: Rect, max_px: u32) -> Option<Vec<u8>> {
     let mut ptr: *mut u8 = std::ptr::null_mut();
     let mut len: usize = 0;
     let status = unsafe {
-        caprec_live_capture(screen.x, screen.y, screen.w, screen.h, max_px, &mut ptr, &mut len)
+        caprec_live_capture(screen.x, screen.y, screen.w, screen.h, max_px, quality, hidden.as_ptr(), hidden.len(), &mut ptr, &mut len)
     };
     if status != 0 || ptr.is_null() || len == 0 {
         return None;
@@ -210,6 +210,16 @@ pub fn live_jpeg(screen: Rect, max_px: u32) -> Option<Vec<u8>> {
     let bytes = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };
     unsafe { caprec_live_free(ptr) };
     Some(bytes)
+}
+
+/// How different two screenshots are in a square, given as fractions of the picture (its centre and
+/// half its size): 0 is the same, 255 the opposite. None when one can't be read.
+pub fn patch_difference(a: &[u8], b: &[u8], center: (f64, f64), half: (f64, f64)) -> Option<f64> {
+    unsafe extern "C" {
+        fn caprec_patch_difference(a: *const u8, a_len: usize, b: *const u8, b_len: usize, cx: f64, cy: f64, hw: f64, hh: f64) -> f64;
+    }
+    let d = unsafe { caprec_patch_difference(a.as_ptr(), a.len(), b.as_ptr(), b.len(), center.0, center.1, half.0, half.1) };
+    (d >= 0.0).then_some(d)
 }
 
 
@@ -269,7 +279,7 @@ pub fn mic_input(mic: Option<&Mic>) -> Vec<String> {
 /// Copy the selection with ⌘C, read it, and put back what the clipboard held before.
 pub fn selected_text() -> Result<String, String> {
     if !can_paste(true) {
-        return Err("allow Caprec under Privacy & Security > Accessibility, so it can copy the selected text".into());
+        return Err("allow Caprec under Privacy & Security > Accessibility (\"System & App Protection Override\" on newer macOS), so it can copy the selected text".into());
     }
     let before = clipboard_count();
     let old = pbpaste();
@@ -531,4 +541,8 @@ mod tests {
         assert!(f[0].x < 0.1 && f[0].y > 0.5 && f[0].y + f[0].h <= 1.0, "{:?}", f[0]);
         assert!(f[0].w > 0.3 && f[0].w < 0.6, "{:?}", f[0]);
     }
+}
+
+#[cfg(test)]
+mod permission_tests {
 }

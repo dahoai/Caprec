@@ -163,7 +163,7 @@ fn peak_db(log: &str) -> Option<f64> {
 // ---------- geometry ----------
 
 /// A rectangle in global screen points (logical pixels).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, Serialize, Default)]
 pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
 /// Device pixels per point on the monitor that holds the top-left of `r` (1 when unknown).
@@ -328,17 +328,20 @@ impl Recording {
     /// Start a new segment (a recording is one or more segments, split by pauses).
     fn start_segment(&mut self) -> Result<(), String> {
         let file = self.tmp.join(format!("seg{:03}.{}", self.segments.len(), sys::SEGMENT_EXT));
-        let started = Instant::now();
         let mut child = self.spawn(self.mic, &file).map_err(|e| e.to_string())?;
+        let mut started = Instant::now(); // after spawn: on Wayland it can wait for the person's permission
         // The recorder exits at once when it cannot use the microphone.
         thread::sleep(Duration::from_millis(600));
         if matches!(child.try_wait(), Ok(Some(_))) {
+            #[cfg(target_os = "linux")]
+            crate::portal::end_recording(); // it holds the screen sharing of the recorder that just died
             if !self.mic {
                 return Err(format!("screen recording did not start: {}", sys::SCREEN_HINT));
             }
             notify("No microphone available: recording without it");
             self.mic = false;
             child = self.spawn(false, &file).map_err(|e| e.to_string())?;
+            started = Instant::now();
         }
         self.segments.push(file);
         self.child = Some(child);
@@ -352,6 +355,8 @@ impl Recording {
         if let Some(mut c) = self.child.take() {
             let _ = Command::new("kill").args(["-INT", &c.id().to_string()]).status();
             stop_or_kill(&mut c, Duration::from_secs(STOP_GRACE_SECS));
+            #[cfg(target_os = "linux")]
+            crate::portal::end_recording();
         }
         if let Some(t) = self.since.take() { self.recorded += t.elapsed(); }
     }
@@ -397,7 +402,7 @@ impl Drop for NotBusy { fn drop(&mut self) { BUSY.store(false, Ordering::SeqCst)
 
 pub fn start(app: &AppHandle, rect: Rect) -> Result<(), String> {
     if crate::listen::recording() { return Err("Stop Assistant Listen before recording.".into()) }
-    if crate::live::hearing() { return Err("Stop Live control before recording.".into()) }
+    if crate::live::running() { return Err("Stop Live control before recording.".into()) }
     // A second press while one is starting (it takes ~0.6 s) must not start a second recorder.
     if BUSY.swap(true, Ordering::SeqCst) { return Ok(()) }
     let _done = NotBusy;

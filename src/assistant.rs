@@ -7,6 +7,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,6 +105,22 @@ pub fn clean_tmp() {
     }
 }
 
+/// The panel's chat so far, sent with the next question. Only in memory: it ends with the app.
+static CHAT: Mutex<Vec<ask_ai::Turn>> = Mutex::new(vec![]);
+/// Messages kept (a question and its answer are two), and how much of each.
+const CHAT_TURNS: usize = 20;
+const CHAT_CHARS: usize = 8_000;
+
+fn remember(chat: &mut Vec<ask_ai::Turn>, question: &str, answer: &str) {
+    let turn = |role: &str, text: &str| ask_ai::Turn { role: role.into(), content: text.chars().take(CHAT_CHARS).collect() };
+    chat.extend([turn("user", question), turn("assistant", answer)]);
+    let extra = chat.len().saturating_sub(CHAT_TURNS);
+    chat.drain(..extra);
+}
+
+/// Forget the panel's chat: the next question starts a new one.
+pub fn new_chat() { CHAT.lock().unwrap_or_else(|e| e.into_inner()).clear() }
+
 /// Capture and ask on the caller's worker thread. The app never sends raw pixels to a webview.
 pub fn ask(app: &AppHandle, id: u64, question: &str, transcript: &str) -> Result<String, String> {
     let question = validate_question(question)?;
@@ -120,10 +137,12 @@ pub fn ask(app: &AppHandle, id: u64, question: &str, transcript: &str) -> Result
     }
     let image = screen_image(app, id).ok();
     STATE.ensure_current(id)?;
-    let answer = ask_ai::stream_context(&server, question, transcript, image.as_deref(),
+    let earlier = CHAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let answer = ask_ai::stream_context(&server, &earlier, question, transcript, image.as_deref(),
         || STATE.ensure_current(id),
         |text| { let _ = app.emit_to("assistant", "assistant-answer-delta", (id, text)); })?;
     STATE.ensure_current(id)?;
+    remember(&mut CHAT.lock().unwrap_or_else(|e| e.into_inner()), question, &answer);
     Ok(bound_answer(&answer))
 }
 
@@ -303,6 +322,15 @@ fn clean_tmp_at(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chat_keeps_the_last_turns_in_order() {
+        let mut chat = vec![];
+        for i in 0..15 { remember(&mut chat, &format!("q{i}"), &"a".repeat(CHAT_CHARS + 5)); }
+        assert_eq!(chat.len(), CHAT_TURNS);
+        assert_eq!((chat[0].role.as_str(), chat[0].content.as_str()), ("user", "q5"), "whole pairs go, the oldest first");
+        assert_eq!((chat[19].role.as_str(), chat[19].content.chars().count()), ("assistant", CHAT_CHARS));
+    }
 
     fn test_dir(name: &str) -> PathBuf {
         let serial = NEXT_FILE.fetch_add(1, Ordering::Relaxed);

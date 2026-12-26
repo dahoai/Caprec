@@ -101,7 +101,6 @@ pub fn menu_path(path: &str) -> Vec<String> {
 }
 
 /// Titles compare without case, direction marks or a trailing ellipsis ("Save…" == "save").
-#[cfg(any(target_os = "macos", test))]
 pub fn same_title(a: &str, b: &str) -> bool {
     let norm = |s: &str| clean(s).trim_end_matches(['…', '.']).trim().to_lowercase();
     norm(a) == norm(b)
@@ -143,6 +142,77 @@ impl Snapshot {
         #[cfg(not(target_os = "macos"))]
         Ok(None)
     }
+
+    /// The same control read again now, or None when it is gone.
+    pub fn again(&self, id: usize) -> Option<Control> {
+        #[cfg(target_os = "macos")]
+        return id.checked_sub(1).and_then(|i| self.refs.get(i)).and_then(platform::Element::read);
+        #[cfg(not(target_os = "macos"))]
+        self.get(id).ok().cloned()
+    }
+}
+
+/// The web page a window shows, and where on screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub url: url::Url,
+    pub frame: Option<Rect>,
+}
+
+/// What an app has in front right now, read again before each action.
+#[derive(Debug, Clone, Default)]
+pub struct Front {
+    pub window: String,
+    pub page: Option<Page>,
+    pub focused: Option<Control>,
+}
+
+/// What a click at a point would land on.
+#[derive(Debug, Clone)]
+pub struct Under {
+    pub pid: i32,
+    pub page: Option<Page>,
+    /// The point belongs to the app's focused window (or to no window at all, like a menu).
+    pub in_front_window: bool,
+    /// What is there: the innermost thing, then the buttons and links it is part of.
+    pub controls: Vec<Control>,
+}
+
+pub fn front(pid: i32) -> Front {
+    #[cfg(target_os = "macos")]
+    return platform::front(pid);
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        return Front { window: crate::control::front_title(pid).unwrap_or_default(), ..Front::default() };
+        #[cfg(not(target_os = "linux"))]
+        { let _ = pid; Front::default() }
+    }
+}
+
+/// Ask an app to list the controls of its web page. True when it was asked just now.
+pub fn wake(pid: i32) -> bool {
+    #[cfg(target_os = "macos")]
+    return platform::wake(pid);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// What is under a point, asked of macOS itself. None when it can't tell. Run it on the main thread:
+/// the point can be on one of Caprec's own windows, which only that thread may read.
+pub fn owner_at(x: f64, y: f64) -> Option<Under> {
+    #[cfg(target_os = "macos")]
+    return platform::owner_at(x, y);
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        return crate::control::owner_at((x, y)).map(|(pid, in_front_window)| Under { pid, page: None, in_front_window, controls: vec![] });
+        #[cfg(not(target_os = "linux"))]
+        { let _ = (x, y); None }
+    }
 }
 
 /// The controls of the front app's focused window, or None without Accessibility access or on
@@ -182,8 +252,9 @@ mod platform {
     use core_foundation::boolean::CFBoolean;
     use core_foundation::number::CFNumber;
     use core_foundation::string::{CFString, CFStringRef};
+    use core_foundation::url::CFURL;
 
-    use super::{Control, Snapshot, clean, same_title};
+    use super::{Control, Front, Page, Snapshot, Under, clean, same_title};
     use crate::capture::Rect;
 
     /// Bounds the walk so a huge window (a long chat, a spreadsheet) cannot stall a step.
@@ -198,6 +269,9 @@ mod platform {
         fn AXUIElementCreateSystemWide() -> CFTypeRef;
         fn AXUIElementCopyAttributeValue(element: CFTypeRef, attribute: CFStringRef, value: *mut CFTypeRef) -> i32;
         fn AXUIElementCopyActionNames(element: CFTypeRef, names: *mut CFTypeRef) -> i32;
+        fn AXUIElementCopyElementAtPosition(app: CFTypeRef, x: f32, y: f32, element: *mut CFTypeRef) -> i32;
+        fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
+        fn AXUIElementSetAttributeValue(element: CFTypeRef, attribute: CFStringRef, value: CFTypeRef) -> i32;
         fn AXUIElementPerformAction(element: CFTypeRef, action: CFStringRef) -> i32;
         fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
         fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
@@ -305,9 +379,64 @@ mod platform {
         fn same(&self, other: &Element) -> bool {
             self.0 == other.0
         }
+
+        fn pid(&self) -> Option<i32> {
+            let mut pid = 0;
+            (unsafe { AXUIElementGetPid(self.raw(), &mut pid) } == 0).then_some(pid)
+        }
+
+        /// AXURL, which is a CFURL (or, in a few apps, a string).
+        fn url(&self) -> Option<url::Url> {
+            let v = self.attr("AXURL")?;
+            let text = match v.downcast::<CFURL>() {
+                Some(u) => u.absolute().get_string().to_string(),
+                None => v.downcast::<CFString>()?.to_string(),
+            };
+            url::Url::parse(&text).ok()
+        }
+
+        /// The address a browser window itself reports, there even before its page lists controls.
+        fn document(&self) -> Option<url::Url> {
+            url::Url::parse(&self.text("AXDocument")).ok()
+        }
+
+        fn page(&self) -> Option<Page> {
+            Some(Page { url: self.url()?, frame: self.frame() })
+        }
+
+        /// The label and value a control is listed under.
+        fn words(&self, role: &str) -> (String, String) {
+            let mut label = clean(&self.text("AXTitle"));
+            if label.is_empty() {
+                label = clean(&self.text("AXDescription"));
+            }
+            if label.is_empty() && matches!(role, "AXCell" | "AXRow" | "AXButton" | "AXLink") {
+                let mut parts = Vec::new();
+                inner_text(self, 3, &mut parts);
+                label = parts.join(" · ");
+            }
+            (label, clean(&self.value()))
+        }
+
+        /// This control as the list shows it, read now.
+        pub fn read(&self) -> Option<Control> {
+            let role = self.text("AXRole");
+            let frame = self.frame()?;
+            if role.is_empty() {
+                return None;
+            }
+            let (label, value) = self.words(&role);
+            let enabled = self.flag("AXEnabled").unwrap_or(true);
+            let focused = self.flag("AXFocused").unwrap_or(false);
+            Some(Control { role, label, value, frame, enabled, focused })
+        }
     }
 
-    fn app(pid: i32) -> Option<Element> {
+    /// None for Caprec itself: macOS would answer on this thread, and AppKit aborts off the main one.
+    pub(super) fn app(pid: i32) -> Option<Element> {
+        if pid == std::process::id() as i32 {
+            return None;
+        }
         let raw = unsafe { AXUIElementCreateApplication(pid) };
         if raw.is_null() {
             return None;
@@ -360,11 +489,115 @@ mod platform {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     }
 
+    fn front_window(app: &Element) -> Option<Element> {
+        app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow"))
+            .or_else(|| app.list("AXWindows").into_iter().next())
+    }
+
+    /// The page of a window: one of the owner's own approval pages if any part shows it, else the
+    /// largest. Frames inside a page belong to that page.
+    fn window_page(window: &Element) -> Option<Page> {
+        let started = Instant::now();
+        let mut pages: Vec<Page> = Vec::new();
+        let mut queue = std::collections::VecDeque::from([(window.0.clone(), 0usize)]);
+        let mut visited = 0usize;
+        while let Some((raw, depth)) = queue.pop_front() {
+            visited += 1;
+            if visited > MAX_NODES || started.elapsed() > BUDGET {
+                break;
+            }
+            let el = Element(raw);
+            if el.text("AXRole") == "AXWebArea" {
+                pages.extend(el.page());
+                continue;
+            }
+            if depth < MAX_DEPTH {
+                queue.extend(el.list("AXChildren").into_iter().map(|c| (c.0, depth + 1)));
+            }
+        }
+        if let Some(own) = pages.iter().position(|p| crate::policy::owner_page(&p.url)) {
+            return Some(pages.swap_remove(own));
+        }
+        let area = |p: &Page| p.frame.map_or(0.0, |f| f.w * f.h);
+        let shown = pages.into_iter().max_by(|a, b| area(a).total_cmp(&area(b)));
+        match window.document() {
+            Some(url) => Some(Page { url, frame: shown.and_then(|p| p.frame) }),
+            None => shown,
+        }
+    }
+
+    pub fn front(pid: i32) -> Front {
+        let Some(app) = app(pid) else { return Front::default() };
+        let window = front_window(&app);
+        Front {
+            window: window.as_ref().map(|w| clean(&w.text("AXTitle"))).unwrap_or_default(),
+            page: window.as_ref().and_then(window_page),
+            focused: app.element("AXFocusedUIElement").and_then(|e| e.read()),
+        }
+    }
+
+    pub fn owner_at(x: f64, y: f64) -> Option<Under> {
+        let mut out: CFTypeRef = null();
+        let hit = unsafe {
+            let system = AXUIElementCreateSystemWide();
+            if system.is_null() {
+                return None;
+            }
+            let system = CFType::wrap_under_create_rule(system);
+            AXUIElementCopyElementAtPosition(system.as_CFTypeRef(), x as f32, y as f32, &mut out)
+        };
+        if hit != 0 || out.is_null() {
+            return None;
+        }
+        let el = Element(unsafe { CFType::wrap_under_create_rule(out) });
+        let hosted = if el.text("AXRole") == "AXWindow" { None } else { el.element("AXWindow") };
+        // A browser can draw its page in a helper process: the window says which app it is.
+        let pid = hosted.as_ref().and_then(Element::pid).or_else(|| el.pid())?;
+        let window = if el.text("AXRole") == "AXWindow" { Some(Element(el.0.clone())) } else { el.element("AXWindow") };
+        let front = app(pid).and_then(|a| front_window(&a));
+        let in_front_window = match (&window, &front) {
+            (Some(w), Some(f)) => w.same(f),
+            _ => true,
+        };
+        // Walk up: the page the point is in, an approval page winning over a frame inside it.
+        let mut page = window.as_ref().and_then(Element::document).map(|url| Page { url, frame: None });
+        let mut controls = Vec::new();
+        let mut at = Some(el);
+        for step in 0..MAX_DEPTH * 2 {
+            let Some(e) = at else { break };
+            let role = e.text("AXRole");
+            if (step == 0 && !matches!(role.as_str(), "AXWebArea" | "AXWindow")) || crate::policy::presses(&role) {
+                controls.extend(e.read());
+            }
+            if e.text("AXRole") == "AXWebArea" && let Some(p) = e.page() && (page.is_none() || crate::policy::owner_page(&p.url)) {
+                page = Some(p);
+            }
+            at = e.element("AXParent");
+        }
+        Some(Under { pid, page, in_front_window, controls })
+    }
+
+    /// Chrome-family browsers and Electron apps list a page's controls only once asked. True when the
+    /// app was asked just now, so its list needs a moment.
+    pub fn wake(pid: i32) -> bool {
+        static ASKED: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.contains(&pid) {
+            return false;
+        }
+        let Some(app) = app(pid) else { return false };
+        asked.push(pid);
+        for name in ["AXEnhancedUserInterface", "AXManualAccessibility"] {
+            // Chrome answers with an error and does it anyway, so the result says nothing.
+            unsafe { AXUIElementSetAttributeValue(app.raw(), CFString::new(name).as_concrete_TypeRef(), CFBoolean::true_value().as_CFTypeRef()) };
+        }
+        true
+    }
+
     pub fn snapshot(pid: i32) -> Option<Snapshot> {
         let app = app(pid)?;
         let app_name = clean(&app.text("AXTitle"));
-        let window = app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow"))
-            .or_else(|| app.list("AXWindows").into_iter().next())?;
+        let window = front_window(&app)?;
         let window_title = clean(&window.text("AXTitle"));
         let window_frame = window.frame();
         let focused = app.element("AXFocusedUIElement");
@@ -392,16 +625,7 @@ mod platform {
                 _ => false,
             };
             if visible && let Some(frame) = frame {
-                let mut label = clean(&el.text("AXTitle"));
-                if label.is_empty() {
-                    label = clean(&el.text("AXDescription"));
-                }
-                let value = clean(&el.value());
-                if label.is_empty() && matches!(role.as_str(), "AXCell" | "AXRow" | "AXButton" | "AXLink") {
-                    let mut parts = Vec::new();
-                    inner_text(&el, 3, &mut parts);
-                    label = parts.join(" · ");
-                }
+                let (label, value) = el.words(&role);
                 let named = !label.is_empty() || !value.is_empty();
                 let keep = if role == "AXStaticText" {
                     !value.is_empty()
@@ -500,6 +724,34 @@ mod tests {
         assert!(snap.get(1).is_ok());
         assert!(snap.get(0).is_err());
         assert!(snap.get(2).unwrap_err().contains("[2]"));
+    }
+
+    /// macOS answers for Caprec's own windows on the thread that asks, and AppKit aborts the app when
+    /// that isn't the main one: the owner clicking Caprec during an action crashed it (2026-12-23).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn never_reads_caprec_itself() {
+        assert!(platform::app(std::process::id() as i32).is_none());
+        assert!(platform::app(1).is_some());
+    }
+
+    /// What the front window of a real app shows: `AX_APP="Google Chrome" cargo test --locked ax::tests::reads_the_page -- --ignored --nocapture`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn reads_the_page() {
+        let name = std::env::var("AX_APP").unwrap_or_else(|_| "Safari".into());
+        let pid = std::process::Command::new("pgrep").args(["-x", &name]).output().unwrap();
+        let pid: i32 = String::from_utf8_lossy(&pid.stdout).lines().next().unwrap().trim().parse().unwrap();
+        let started = std::time::Instant::now();
+        let front = front(pid);
+        eprintln!("{name}: page host {:?}, {} ms", front.page.as_ref().map(|p| (p.url.scheme().to_string(), p.url.host_str().map(String::from), p.frame)), started.elapsed().as_millis());
+        eprintln!("focused: {:?}", front.focused.map(|c| (c.role, c.label, c.frame)));
+        let window = snapshot(pid).map(|s| s.controls.len());
+        eprintln!("controls: {window:?}");
+        let (x, y) = front.page.and_then(|p| p.frame).map_or((400.0, 400.0), |f| (f.x + f.w / 2.0, f.y + f.h / 2.0));
+        let started = std::time::Instant::now();
+        eprintln!("under {x},{y}: {:?} {} ms", owner_at(x, y).map(|u| (u.pid == pid, u.controls.iter().map(|c| c.role.clone()).collect::<Vec<_>>(), u.page.and_then(|p| p.url.host_str().map(String::from)), u.in_front_window)), started.elapsed().as_millis());
     }
 
     /// Reads a real app. Needs Accessibility for the process running the tests, so it is ignored
