@@ -264,7 +264,8 @@ impl Hands {
 
     /// Err when the 64 points around a place no longer look like the picture it was chosen on.
     fn same_spot(&self, (x, y): (f64, f64)) -> Result<(), String> {
-        let Some(seen) = self.seen.as_ref().filter(|s| !s.jpeg.is_empty()) else { return Ok(()) };
+        let Some(seen) = self.seen.as_ref() else { return Ok(()) };
+        pictured(&seen.jpeg)?;
         let Some(now) = screen::again(&self.app, seen) else {
             return if cfg!(target_os = "linux") { Err(CHANGED.into()) } else { Ok(()) };
         };
@@ -453,6 +454,11 @@ fn text_changed(pid: i32, typed: &str) -> Option<String> {
     why
 }
 
+/// A place can only be chosen on a picture: none is taken while a password manager or a protected settings page can't be left out of it.
+fn pictured(jpeg: &[u8]) -> Result<(), String> {
+    if jpeg.is_empty() { Err("There is no picture of the screen, so no place on it can be clicked. Use a control from the list, or ask the user.".into()) } else { Ok(()) }
+}
+
 /// A place on the screen (0 to 1000 each way) in words, for the question.
 fn whereabouts(x: f64, y: f64) -> &'static str {
     let third = |n: f64| (n / 334.0).clamp(0.0, 2.0) as usize;
@@ -487,11 +493,16 @@ fn control_id(args: &Value) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{may_enter, whereabouts};
+    use super::{may_enter, pictured, whereabouts};
 
     #[test]
     fn places_have_words() {
         assert_eq!((whereabouts(0.0, 0.0), whereabouts(1000.0, 1000.0), whereabouts(500.0, 900.0)), ("top left", "bottom right", "bottom middle"));
+    }
+
+    #[test]
+    fn no_place_is_clicked_without_a_picture() {
+        assert!(pictured(&[]).is_err() && pictured(&[1]).is_ok());
     }
 
     #[test]

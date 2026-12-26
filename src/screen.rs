@@ -68,10 +68,11 @@ pub fn read(app: &AppHandle, look: &Look) -> Result<(Reading, Seen), String> {
     }
     let snapshot = pid.and_then(ax::snapshot);
     let (jpeg, size) = picture(app, display, look, &hidden)?;
-    let text = match (&snapshot, &front) {
+    let mut text = match (&snapshot, &front) {
         (None, Some(f)) => format!("App in front: {}, window \"{}\".\n{}", f.name, ax::front(f.pid).window, describe(None)),
         _ => describe(snapshot.as_ref()),
     };
+    if jpeg.is_empty() { text.push_str("\nA password manager or a protected settings page is open, so there is no screenshot and click_at does not work. Use the controls by id."); }
     Ok((Reading { text, jpeg: jpeg.clone() }, Seen { pid, snapshot, display, jpeg, size, hidden }))
 }
 
